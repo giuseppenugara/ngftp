@@ -10,6 +10,8 @@ cp server.py "$APP/Contents/Resources/app/"
 cp static/index.html "$APP/Contents/Resources/app/static/"
 
 # icona
+# PNG con sfondo trasparente (qlmanage invece riempirebbe di bianco i bordi)
+xcrun swift risorse/svg2png.swift risorse/icona.svg risorse/icona.svg.png
 if [ -f risorse/icona.svg.png ]; then
   SET="$(mktemp -d)/Ngftp.iconset"; mkdir -p "$SET"
   for s in 16 32 128 256 512; do
