@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#00243D"/>
+  <g transform="translate(193 207) scale(2.18)">
+    <path d="M41 171 V88 A59 59 0 0 1 159 88 V171 A59 59 0 0 1 66.2 219.3" fill="none" stroke="#F8F5F0" stroke-width="23"/>
+    <circle cx="122" cy="124" r="37" fill="none" stroke="#F8F5F0" stroke-width="23"/>
+    <circle cx="48.9" cy="200.5" r="12" fill="#F0A050"/>
+  </g>
+  <!-- simbolo di connessione: onde a sinistra, pallino, onde a destra -->
+  <g transform="translate(728 645)" fill="none" stroke="#F8F5F0" stroke-width="22" stroke-linecap="round">
+    <path d="M -38.9 -38.9 A 55 55 0 0 0 -38.9 38.9"/>
+    <path d="M -67.2 -67.2 A 95 95 0 0 0 -67.2 67.2"/>
+    <path d="M 38.9 -38.9 A 55 55 0 0 1 38.9 38.9"/>
+    <path d="M 67.2 -67.2 A 95 95 0 0 1 67.2 67.2"/>
+    <circle r="23" fill="#F0A050" stroke="none"/>
+  </g>
+</svg>

@@ -1,0 +1,13 @@
+# App compilata: si ricrea con ./crea-app.sh
+Ngftp.app/
+
+# Python
+__pycache__/
+*.pyc
+
+# File di sistema macOS
+.DS_Store
+
+# Log e file temporanei
+*.log
+*.tmp

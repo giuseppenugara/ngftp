@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ngftp</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='56' fill='%2300243D'/%3E%3Cg transform='translate(60.05 40.00) scale(0.6795)'%3E%3Cpath d='M41 171 V88 A59 59 0 0 1 159 88 V171 A59 59 0 0 1 66.2 219.3' fill='none' stroke='%23F8F5F0' stroke-width='23'/%3E%3Ccircle cx='122' cy='124' r='37' fill='none' stroke='%23F8F5F0' stroke-width='23'/%3E%3Ccircle cx='48.9' cy='200.5' r='12' fill='%23F0A050'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+/* ---- Stile NgLab Studio, colori variante Passatore Notte: scuro di default, chiaro con data-theme="light" ---- */
+:root {
+  --bg: #0F1428; --panel: #182041; --panel-2: #0F1428; --line: #2A3460; --line-strong: #46538A;
+  --text: #E7EAF4; --muted: #9BA4C2; --accent: #F0A14E; --accent-text: #0F1428;
+  --primary: #9FB0EA; --on-fill: #0F1428; --accent-soft: #3A2A1C;
+  --ok: #5BC08F; --warn: #E39A52; --danger: #E07A7A; --focus: #F0A14E;
+  --spark: #F0A050;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: Barlow, system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+  --display: "Barlow Condensed", "Arial Narrow", system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #EEF0F6; --panel: #FFFFFF; --panel-2: #EEF0F6; --line: #D6DAE7; --line-strong: #A3AAC2;
+  --text: #18203A; --muted: #5A6380; --accent: #C9711F; --accent-text: #FFFFFF;
+  --primary: #1E2A55; --on-fill: #FFFFFF; --accent-soft: #F7E3CC;
+  --ok: #2E7D5B; --warn: #B5651D; --danger: #A23B3B; --focus: #C9711F;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.5; }
+button, input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--muted); }
+.hidden { display: none !important; }
+
+/* ---- pulsanti ---- */
+.btn { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--line-strong); background: var(--panel-2);
+  padding: .45rem .8rem; border-radius: 6px; cursor: pointer; font-family: var(--mono); font-size: .8rem; white-space: nowrap; }
+.btn:hover { border-color: var(--text); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.btn.danger { color: var(--danger); border-color: var(--danger); background: transparent; }
+.btn.small { padding: .2rem .5rem; font-size: .75rem; }
+.btn.icon { padding: .2rem .45rem; }
+
+/* ---- schermata iniziale ---- */
+#start { min-height: 100%; display: grid; place-items: center; padding: 1.5rem 1rem; }
+.start-card { max-width: 560px; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 2rem; }
+.start-card h1 { font-family: var(--display); font-size: 1.9rem; font-weight: 700; margin: 0 0 .1rem; letter-spacing: .01em; }
+.start-card p { margin: .3rem 0; }
+.start-actions { display: flex; flex-direction: column; gap: .6rem; margin-top: 1.4rem; }
+.start-actions .btn { justify-content: center; padding: .7rem 1rem; font-size: .85rem; }
+.start-head { display: flex; align-items: center; gap: .8rem; margin-bottom: 1rem; }
+
+/* ---- struttura dell'app ---- */
+#app { height: 100%; display: grid; grid-template-rows: auto 1fr auto; }
+header.top { display: flex; align-items: center; gap: .8rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+.logo { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; color: var(--text); }
+.logo svg { width: 26px; height: 30px; display: block; }
+.top-title { font-family: var(--display); font-weight: 700; font-size: 1.2rem; line-height: 1.1; }
+.top-sub { font-family: var(--mono); font-size: .78rem; color: var(--muted); }
+.top-spacer { flex: 1; }
+
+.cols { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+.col { min-height: 0; overflow: auto; border-right: 1px solid var(--line); position: relative; }
+.col:last-child { border-right: 0; }
+.col-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: .6rem .9rem .5rem; display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.col-head h2 { font-family: var(--mono); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 500; margin: 0; }
+.col-head .row { gap: .4rem; }
+
+.nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; }
+.nav-item { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--panel-2); border-radius: 6px; padding: .5rem .7rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-width: 0; }
+.nav-item:hover { border-color: var(--primary); }
+.badge { font-family: var(--mono); font-size: .66rem; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3rem; }
+.badge.sec { color: var(--primary); border-color: var(--primary); }
+.el-row { display: flex; align-items: center; gap: .3rem; }
+.el-row .nav-item { flex: 1; min-width: 0; }
+.el-text { min-width: 0; }
+.el-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.el-sub { display: block; font-family: var(--mono); font-size: .7rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty { padding: 1rem; color: var(--muted); font-size: .9rem; }
+
+/* ---- moduli ---- */
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem 1rem; margin: 0 0 1rem; background: var(--panel); }
+legend { font-family: var(--mono); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 0 .4rem; }
+.field { display: flex; flex-direction: column; gap: .25rem; margin-top: .7rem; }
+.field > label { font-size: .85rem; font-weight: 500; }
+.hint { font-size: .78rem; color: var(--muted); }
+.req::after { content: " *"; color: var(--danger); }
+input[type=text], input[type=password], input[type=number], select {
+  width: 100%; background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: .5rem .6rem; height: 2.5rem; line-height: 1.2; }
+.row { display: flex; gap: .5rem; align-items: center; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+.grid-hp { display: grid; grid-template-columns: 1fr 6.5rem; gap: 0 1rem; }
+.check-row { display: flex; gap: .6rem; align-items: flex-start; margin-top: .9rem; font-size: .9rem; cursor: pointer; }
+.check-row input { margin-top: .25rem; width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--primary); }
+
+/* ---- tabelle ---- */
+table.data { width: 100%; border-collapse: collapse; font-size: .9rem; }
+table.data th { font-family: var(--mono); font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 500; text-align: left; padding: .5rem .7rem; border-bottom: 1px solid var(--line-strong); background: var(--bg); position: sticky; top: 0; z-index: 1; }
+#colFile { overflow: hidden; display: flex; flex-direction: column; }
+#colFile .scroll { flex: 1; min-height: 0; overflow: auto; }
+table.data td { padding: .4rem .7rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.data tbody tr:hover { background: var(--panel); }
+table.data tr.sel { background: var(--panel); }
+table.data td.num, table.data th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.data td.date { font-family: var(--mono); font-size: .78rem; color: var(--muted); white-space: nowrap; }
+table.data td.chk, table.data th.chk { width: 2rem; padding-right: 0; }
+table.data td.act { width: 1%; text-align: right; }
+.chk input { width: 16px; height: 16px; accent-color: var(--primary); vertical-align: middle; }
+.fname { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; }
+.fname span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fname.dir { color: var(--primary); font-weight: 500; }
+.fname.dir:hover span:last-child, .fname.link:hover span:last-child { text-decoration: underline; }
+.ficon { font-family: var(--mono); font-size: .75rem; color: var(--muted); width: 1.1rem; text-align: center; flex-shrink: 0; }
+.fname.dir .ficon { color: var(--primary); }
+
+/* percorso */
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem; font-family: var(--mono); font-size: .8rem; min-width: 0; }
+.crumbs button { background: none; border: 0; padding: .1rem .3rem; border-radius: 4px; cursor: pointer; color: var(--primary); }
+.crumbs button:hover { background: var(--panel); }
+.crumbs button:last-child { color: var(--text); cursor: default; }
+.crumbs .sep { color: var(--muted); }
+
+/* trascina qui */
+.drop { position: absolute; inset: .6rem; border: 2px dashed var(--primary); border-radius: 10px; background: color-mix(in srgb, var(--bg) 85%, transparent);
+  display: grid; place-items: center; z-index: 5; pointer-events: none; font-family: var(--display); font-weight: 700; font-size: 1.5rem; color: var(--primary); }
+
+/* trasferimenti */
+.dest { padding: .7rem .9rem; border-bottom: 1px solid var(--line); font-size: .85rem; }
+.dest .path { font-family: var(--mono); font-size: .75rem; color: var(--muted); word-break: break-all; display: block; margin: .15rem 0 .4rem; }
+.jobs { list-style: none; margin: 0; padding: .4rem .6rem; display: flex; flex-direction: column; gap: .5rem; }
+.job { background: var(--panel); border-radius: 8px; padding: .55rem .7rem; }
+.job-top { display: flex; align-items: center; gap: .5rem; }
+.job-dir { font-family: var(--mono); font-size: .8rem; color: var(--primary); width: 1rem; flex-shrink: 0; }
+.job-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; }
+.job-info { font-family: var(--mono); font-size: .7rem; color: var(--muted); display: flex; justify-content: space-between; gap: .5rem; margin-top: .3rem; }
+.job-info .st-fatto { color: var(--ok); } .job-info .st-errore { color: var(--danger); } .job-info .st-annullato { color: var(--warn); }
+.job-err { font-size: .78rem; color: var(--danger); margin-top: .25rem; }
+.bar { height: 4px; border-radius: 99px; background: var(--line); margin-top: .35rem; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--primary); border-radius: 99px; width: 0; transition: width .3s; }
+.bar.ok > i { background: var(--ok); } .bar.err > i { background: var(--danger); }
+.bar.indet > i { width: 30% !important; animation: indet 1.2s infinite linear; }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+/* ---- barra di stato ---- */
+footer.status { padding: .35rem 1rem; font-family: var(--mono); font-size: .72rem; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); display: flex; gap: 1rem; flex-wrap: wrap; justify-content: space-between; }
+
+/* ---- finestre e avvisi ---- */
+dialog { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); color: var(--text); padding: 1.3rem 1.4rem; max-width: min(520px, calc(100vw - 32px)); width: 100%; }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog h3 { margin: 0 0 .6rem; font-family: var(--display); font-weight: 700; font-size: 1.3rem; }
+dialog fieldset { background: transparent; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1.2rem; flex-wrap: wrap; }
+.dlg-actions .grow { flex: 1; }
+.dlg-list { max-height: 40vh; overflow: auto; font-size: .85rem; margin: .5rem 0 0; padding-left: 1.1rem; font-family: var(--mono); }
+.notice { background: var(--accent-soft); color: var(--text); border-radius: 6px; padding: .6rem .8rem; font-size: .85rem; margin-top: .8rem; }
+#toast { position: fixed; bottom: 2.6rem; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--on-fill); padding: .55rem 1rem; border-radius: 6px; font-size: .88rem; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: calc(100vw - 32px); z-index: 20; }
+#toast.show { opacity: 1; }
+#toast.err { background: var(--danger); color: var(--on-fill); }
+
+/* ---- schermi stretti ---- */
+@media (max-width: 860px) {
+  #app { height: auto; min-height: 100%; }
+  .cols { grid-template-columns: 1fr; }
+  .col, #colFile { border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  #colFile .scroll { overflow: visible; }
+  .grid2, .grid-hp { grid-template-columns: 1fr; }
+  table.data td.date, table.data th.date { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { #toast, .bar > i { transition: none; } .bar.indet > i { animation: none; } }
+</style>
+<script>try { if (localStorage.getItem('ngftp:tema') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
+</head>
+<body>
+
+<section id="start">
+  <div class="start-card">
+    <div class="start-head">
+      <div class="logo"><svg viewBox="-12 0 224 259" aria-hidden="true"><path d="M41 171 V88 A59 59 0 0 1 159 88 V171 A59 59 0 0 1 66.2 219.3" fill="none" stroke="currentColor" stroke-width="22"/><circle cx="122" cy="124" r="37" fill="none" stroke="currentColor" stroke-width="22"/><circle cx="48.9" cy="200.5" r="12" fill="var(--spark)"/></svg></div>
+      <div>
+        <h1>Ngftp</h1>
+        <p class="muted" style="margin:0">Carica e scarica file dai tuoi server FTP.</p>
+      </div>
+    </div>
+    <ul class="nav-list" id="connList"></ul>
+    <div class="start-actions">
+      <button class="btn" id="btnNuova">+ Nuova connessione</button>
+    </div>
+  </div>
+</section>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="logo"><svg viewBox="-12 0 224 259" aria-hidden="true"><path d="M41 171 V88 A59 59 0 0 1 159 88 V171 A59 59 0 0 1 66.2 219.3" fill="none" stroke="currentColor" stroke-width="22"/><circle cx="122" cy="124" r="37" fill="none" stroke="currentColor" stroke-width="22"/><circle cx="48.9" cy="200.5" r="12" fill="var(--spark)"/></svg></div>
+    <div>
+      <div class="top-title">Ngftp</div>
+      <div class="top-sub" id="topSub"></div>
+    </div>
+    <div class="top-spacer"></div>
+    <button class="btn" id="btnTheme" title="Cambia tema">Tema: scuro</button>
+    <button class="btn" id="btnDisconnetti">Disconnetti</button>
+    <button class="btn primary" id="btnCarica">Carica file…</button>
+    <input type="file" id="fileInput" multiple class="hidden">
+  </header>
+
+  <div class="cols">
+    <main class="col" id="colFile">
+      <div class="col-head" id="fileHead">
+        <div class="row" style="min-width:0;flex:1">
+          <button class="btn icon" id="btnSu" title="Cartella superiore" aria-label="Cartella superiore">↑</button>
+          <nav class="crumbs" id="crumbs" aria-label="Percorso"></nav>
+        </div>
+        <div class="row">
+          <button class="btn small" id="btnScaricaSel" disabled>Scarica</button>
+          <button class="btn icon" id="btnAggiorna" title="Aggiorna" aria-label="Aggiorna">↻</button>
+        </div>
+      </div>
+      <div class="scroll">
+      <table class="data" id="tabFile">
+        <thead><tr>
+          <th class="chk"><input type="checkbox" id="chkTutti" aria-label="Seleziona tutti i file"></th>
+          <th>Nome</th><th class="num">Dimensione</th><th class="date">Modificato</th><th class="act"></th>
+        </tr></thead>
+        <tbody id="fileBody"></tbody>
+      </table>
+      <p class="empty hidden" id="fileVuoto">Cartella vuota. Trascina qui i file per caricarli.</p>
+      </div>
+      <div class="drop hidden" id="drop">Rilascia per caricare qui</div>
+    </main>
+
+    <aside class="col" aria-label="Trasferimenti">
+      <div class="col-head"><h2>Trasferimenti</h2><button class="btn small" id="btnPulisci">Svuota</button></div>
+      <div class="dest">
+        Scarico in
+        <span class="path" id="destPath"></span>
+        <div class="row">
+          <button class="btn small" id="btnCambiaDest">Cambia…</button>
+          <button class="btn small" id="btnApriDest">Apri nel Finder</button>
+        </div>
+      </div>
+      <ul class="jobs" id="jobs"></ul>
+      <p class="empty" id="jobsVuoto">Nessun trasferimento. Usa "Scarica" su un file o trascina qui a sinistra i file da caricare.</p>
+    </aside>
+  </div>
+
+  <footer class="status">
+    <span id="statusLeft">Pronto.</span>
+    <span>Trascina i file nella lista per caricarli</span>
+  </footer>
+</div>
+
+<dialog id="dlgConn">
+  <form id="formConn" method="dialog">
+    <h3 id="connTitolo">Nuova connessione</h3>
+    <div class="field"><label for="cNome">Nome</label><input type="text" id="cNome" placeholder="es. Sito NgLab"></div>
+    <div class="grid-hp">
+      <div class="field"><label for="cHost" class="req">Indirizzo del server</label><input type="text" id="cHost" placeholder="ftp.esempio.it" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="cPorta">Porta</label><input type="number" id="cPorta" value="21" min="1" max="65535"></div>
+    </div>
+    <div class="field"><label for="cProto">Protocollo</label>
+      <select id="cProto">
+        <option value="ftp">FTP</option>
+        <option value="ftps">FTPS – FTP protetto con TLS</option>
+      </select>
+      <span class="hint">Se il tuo hosting lo permette, scegli FTPS: la password non viaggia in chiaro.</span>
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="cUtente">Utente</label><input type="text" id="cUtente" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="cPw">Password</label><input type="password" id="cPw" autocomplete="new-password"></div>
+    </div>
+    <span class="hint" id="cPwHint">La password resta nel Portachiavi del Mac.</span>
+    <label class="check-row" for="cRicorda"><input type="checkbox" id="cRicorda" checked>
+      <span>Ricorda la password<span class="hint" style="display:block">Se la togli, te la chiedo a ogni connessione.</span></span></label>
+    <div class="field"><label for="cCartella">Cartella iniziale</label><input type="text" id="cCartella" placeholder="es. /public_html" spellcheck="false">
+      <span class="hint">Lascia vuoto per partire dalla cartella principale del tuo utente.</span></div>
+    <label class="check-row hidden" for="cNoVerifica" id="rowNoVerifica"><input type="checkbox" id="cNoVerifica">
+      <span>Non controllare il certificato<span class="hint" style="display:block">Solo se il server usa un certificato non valido per il suo indirizzo (capita con alcuni hosting).</span></span></label>
+    <div class="dlg-actions">
+      <button type="button" class="btn danger hidden" id="btnElimina">Elimina</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" id="btnAnnullaConn">Annulla</button>
+      <button type="submit" class="btn primary" id="btnSalvaConn">Salva</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgMsg"><h3 id="msgTitle"></h3><div id="msgBody"></div><div class="dlg-actions" id="msgActions"></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+const $ = (sel, root = document) => root.querySelector(sel);
+
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+function toast(msg, err = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { t.className = ''; }, err ? 6000 : Math.max(2800, msg.length * 60));
+}
+function status(msg) { $('#statusLeft').textContent = msg; }
+
+function dialogo(titolo, corpo, bottoni = [{ label: 'OK', value: true, primary: true }]) {
+  return new Promise(resolve => {
+    const dlg = $('#dlgMsg');
+    $('#msgTitle').textContent = titolo;
+    $('#msgBody').replaceChildren(typeof corpo === 'string' ? h('p', { text: corpo }) : corpo);
+    $('#msgActions').replaceChildren(...bottoni.map(b => h('button', {
+      class: 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : ''), text: b.label, type: 'button',
+      onclick: () => { dlg.close('x'); resolve(b.value); },
+    })));
+    dlg.onclose = () => { if (dlg.returnValue !== 'x') resolve((bottoni.find(b => b.cancel) || {}).value); dlg.returnValue = ''; };
+    dlg.showModal();
+  });
+}
+const conferma = (titolo, testo, si = 'Sì', no = 'Annulla', danger = false) =>
+  dialogo(titolo, testo, [{ label: no, value: false, cancel: true }, { label: si, value: true, primary: !danger, danger }]);
+
+const store = {
+  get(k) { try { return localStorage.getItem('ngftp:' + k); } catch (e) { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem('ngftp:' + k) : localStorage.setItem('ngftp:' + k, v); } catch (e) {} },
+};
+
+/* ---------- chiamate al server locale ---------- */
+async function api(percorso, dati, metodo) {
+  const opt = { method: metodo || (dati === undefined ? 'GET' : 'POST'), headers: { 'X-Ngftp': '1' } };
+  if (dati !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(dati); }
+  let r;
+  try { r = await fetch(percorso, opt); }
+  catch (e) { throw new Error('Ngftp non risponde. Chiudi la finestra e riapri l\'app.'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.errore || 'Errore ' + r.status);
+  return j;
+}
+
+/* ---------- formati ---------- */
+const nf1 = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 });
+function fmtDim(n) {
+  if (n == null) return '';
+  if (n < 1024) return n + ' B';
+  const u = ['KB', 'MB', 'GB', 'TB']; let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return nf1.format(n) + ' ' + u[i];
+}
+const unisci = (dir, nome) => (dir.endsWith('/') ? dir : dir + '/') + nome;
+function padre(p) { if (!p || p === '/') return '/'; const s = p.replace(/\/+$/, ''); const i = s.lastIndexOf('/'); return i <= 0 ? '/' : s.slice(0, i); }
+
+/* ---------- tema ---------- */
+function applyTheme(t) {
+  if (t === 'light') document.documentElement.dataset.theme = 'light';
+  else delete document.documentElement.dataset.theme;
+  $('#btnTheme').textContent = 'Tema: ' + (t === 'light' ? 'chiaro' : 'scuro');
+}
+let tema = store.get('tema') === 'light' ? 'light' : 'dark';
+applyTheme(tema);
+$('#btnTheme').addEventListener('click', () => {
+  tema = tema === 'light' ? 'dark' : 'light';
+  store.set('tema', tema === 'light' ? 'light' : null);
+  applyTheme(tema);
+});
+
+/* ---------- connessioni ---------- */
+let CONN = [];
+let attiva = null;       // connessione aperta
+let cartella = '/';      // cartella remota mostrata
+let voci = [];
+const selezione = new Set();
+
+async function caricaConnessioni() {
+  CONN = await api('/api/connessioni');
+  const ul = $('#connList');
+  if (!CONN.length) {
+    ul.replaceChildren(h('li', { class: 'empty', text: 'Ancora nessun server. Usa "+ Nuova connessione" per aggiungere il primo.' }));
+    $('#btnNuova').classList.add('primary');
+    return;
+  }
+  $('#btnNuova').classList.remove('primary');
+  ul.replaceChildren(...CONN.map(c => h('li', { class: 'el-row' },
+    h('button', { class: 'nav-item', title: 'Collegati a ' + c.nome, onclick: e => connetti(c, e.currentTarget) },
+      h('span', { class: 'el-text' },
+        h('span', { class: 'el-title', text: c.nome }),
+        h('span', { class: 'el-sub', text: (c.utente ? c.utente + '@' : '') + c.host + (c.porta && c.porta !== 21 ? ':' + c.porta : '') })),
+      h('span', { class: 'badge' + (c.protocollo === 'ftps' ? ' sec' : ''), text: c.protocollo.toUpperCase() })),
+    h('button', { class: 'btn icon', title: 'Modifica', 'aria-label': 'Modifica ' + c.nome, onclick: () => apriEditor(c), text: '✎' }),
+  )));
+}
+
+let inModifica = null;
+function apriEditor(c) {
+  inModifica = c || null;
+  $('#connTitolo').textContent = c ? 'Modifica connessione' : 'Nuova connessione';
+  $('#cNome').value = c ? c.nome : '';
+  $('#cHost').value = c ? c.host : '';
+  $('#cPorta').value = c ? c.porta : 21;
+  $('#cProto').value = c ? c.protocollo : 'ftp';
+  $('#cUtente').value = c ? c.utente : '';
+  $('#cPw').value = '';
+  $('#cPw').placeholder = c && c.haPassword ? '•••••••• (salvata)' : '';
+  $('#cPwHint').textContent = c && c.haPassword
+    ? 'Password salvata nel Portachiavi. Scrivine una nuova solo per cambiarla.'
+    : 'La password resta nel Portachiavi del Mac.';
+  $('#cRicorda').checked = c ? (c.haPassword || !c.utente) : true;
+  $('#cCartella').value = c ? c.cartella : '';
+  $('#cNoVerifica').checked = !!(c && c.noVerifica);
+  $('#btnElimina').classList.toggle('hidden', !c);
+  aggiornaProto();
+  $('#dlgConn').showModal();
+  $('#cHost').focus();
+}
+function aggiornaProto() { $('#rowNoVerifica').classList.toggle('hidden', $('#cProto').value !== 'ftps'); }
+$('#cProto').addEventListener('change', aggiornaProto);
+$('#btnNuova').addEventListener('click', () => apriEditor(null));
+$('#btnAnnullaConn').addEventListener('click', () => $('#dlgConn').close());
+
+$('#formConn').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!$('#cHost').value.trim()) { toast('Scrivi l\'indirizzo del server.', true); $('#cHost').focus(); return; }
+  const ricorda = $('#cRicorda').checked;
+  const dati = {
+    id: inModifica && inModifica.id, nome: $('#cNome').value, host: $('#cHost').value,
+    porta: $('#cPorta').value, protocollo: $('#cProto').value, utente: $('#cUtente').value,
+    cartella: $('#cCartella').value, noVerifica: $('#cNoVerifica').checked,
+    password: ricorda ? $('#cPw').value : '', dimenticaPassword: !ricorda,
+  };
+  try {
+    await api('/api/salva-connessione', dati);
+    $('#dlgConn').close();
+    toast('Salvata ✓ ' + (dati.nome || dati.host));
+    await caricaConnessioni();
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#btnElimina').addEventListener('click', async () => {
+  const c = inModifica; if (!c) return;
+  $('#dlgConn').close();
+  if (!await conferma('Eliminare la connessione?', `Vuoi eliminare "${c.nome}"? Sparisce anche la password salvata. I file sul server non vengono toccati.`, 'Elimina', 'Annulla', true)) return;
+  try { await api('/api/elimina-connessione', { id: c.id }); toast('Eliminata ' + c.nome); await caricaConnessioni(); }
+  catch (err) { toast(err.message, true); }
+});
+
+async function chiediPassword(c) {
+  const inp = h('input', { type: 'password', id: 'askPw', autocomplete: 'off' });
+  const ric = h('input', { type: 'checkbox', id: 'askRic' });
+  const corpo = h('div', {},
+    h('p', { class: 'muted', text: `${c.utente}@${c.host}`, style: 'margin:0 0 .4rem;font-family:var(--mono);font-size:.8rem' }),
+    h('div', { class: 'field' }, h('label', { for: 'askPw', text: 'Password' }), inp),
+    h('label', { class: 'check-row', for: 'askRic' }, ric, h('span', { text: 'Ricordala nel Portachiavi' })));
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#msgActions .primary').click(); } });
+  setTimeout(() => inp.focus(), 30);
+  const ok = await dialogo('Password per ' + c.nome, corpo, [{ label: 'Annulla', value: false, cancel: true }, { label: 'Collegati', value: true, primary: true }]);
+  if (!ok) return null;
+  return { pw: inp.value, ricorda: ric.checked };
+}
+
+async function connetti(c, bottone) {
+  let password;
+  if (!c.haPassword && c.utente && c.utente.toLowerCase() !== 'anonymous') {
+    const r = await chiediPassword(c);
+    if (!r) return;
+    password = r.pw;
+    if (r.ricorda && password) {
+      try { await api('/api/salva-connessione', { ...c, password }); c.haPassword = true; } catch (e) { toast(e.message, true); }
+    }
+  }
+  if (bottone) { bottone.disabled = true; bottone.querySelector('.el-sub').textContent = 'mi collego…'; }
+  try {
+    const r = await api('/api/connetti', { id: c.id, password });
+    attiva = r.connessione;
+    $('#topSub').textContent = attiva.nome + ' · ' + (attiva.utente ? attiva.utente + '@' : '') + attiva.host;
+    document.title = attiva.nome + ' · Ngftp';
+    $('#start').classList.add('hidden');
+    $('#app').classList.remove('hidden');
+    await vai(r.cartella);
+    toast('Collegato ✓ ' + attiva.nome);
+  } catch (e) {
+    await dialogo('Non riesco a collegarmi', h('div', {}, h('p', { text: e.message }),
+      h('p', { class: 'hint', text: 'Puoi correggere i dati con la matita ✎ accanto alla connessione.' })));
+  } finally {
+    if (bottone) { bottone.disabled = false; caricaConnessioni(); }
+  }
+}
+
+$('#btnDisconnetti').addEventListener('click', async () => {
+  try { await api('/api/disconnetti', {}); } catch (e) {}
+  attiva = null; voci = []; selezione.clear();
+  document.title = 'Ngftp';
+  $('#app').classList.add('hidden');
+  $('#start').classList.remove('hidden');
+  caricaConnessioni();
+});
+
+/* ---------- navigazione ---------- */
+async function vai(percorso) {
+  status('Leggo ' + percorso + '…');
+  $('#btnAggiorna').disabled = true;
+  try {
+    const r = await api('/api/lista?percorso=' + encodeURIComponent(percorso));
+    if (r.percorso !== cartella) selezione.clear();
+    cartella = r.percorso; voci = r.voci;
+    disegnaFile();
+    const nf = voci.filter(v => !v.cartella).length, nd = voci.length - nf;
+    status(`${cartella} · ${nd} cartelle, ${nf} file`);
+  } catch (e) {
+    toast(e.message, true);
+    status('Non riesco ad aprire ' + percorso);
+  } finally { $('#btnAggiorna').disabled = false; }
+}
+
+function disegnaCrumbs() {
+  const parti = cartella.split('/').filter(Boolean);
+  const nav = $('#crumbs');
+  const els = [h('button', { text: '/', title: 'Cartella principale', onclick: () => vai('/') })];
+  let acc = '';
+  parti.forEach((p, i) => {
+    acc += '/' + p;
+    const dest = acc;
+    if (i > 0) els.push(h('span', { class: 'sep', text: '/' }));
+    els.push(h('button', { text: p, onclick: () => { if (dest !== cartella) vai(dest); } }));
+  });
+  nav.replaceChildren(...els);
+  $('#btnSu').disabled = cartella === '/';
+}
+
+function disegnaFile() {
+  disegnaCrumbs();
+  const tb = $('#fileBody');
+  tb.replaceChildren(...voci.map(v => {
+    const percorso = unisci(cartella, v.nome);
+    const tipo = v.cartella ? 'dir' : v.link ? 'link' : 'file';
+    const chk = v.cartella ? '' : h('input', {
+      type: 'checkbox', 'aria-label': 'Seleziona ' + v.nome, checked: selezione.has(percorso),
+      onchange: e => { e.target.checked ? selezione.add(percorso) : selezione.delete(percorso); aggiornaSel(); },
+    });
+    const apri = () => {
+      if (v.cartella || v.link) vai(percorso);
+      else scarica([percorso]);
+    };
+    return h('tr', { class: selezione.has(percorso) ? 'sel' : '' },
+      h('td', { class: 'chk' }, chk),
+      h('td', {}, h('button', { class: 'fname ' + tipo, title: v.cartella ? 'Apri la cartella' : v.link ? 'Collegamento: prova ad aprirlo' : 'Doppio clic per scaricare',
+        onclick: v.cartella || v.link ? apri : null, ondblclick: v.cartella || v.link ? null : apri },
+        h('span', { class: 'ficon', 'aria-hidden': 'true', text: v.cartella ? '▸' : v.link ? '↪' : '·' }), h('span', { text: v.nome }))),
+      h('td', { class: 'num', text: v.cartella ? '' : fmtDim(v.dimensione) }),
+      h('td', { class: 'date', text: v.modificato || '' }),
+      h('td', { class: 'act' }, v.cartella ? '' : h('button', { class: 'btn small', text: 'Scarica', onclick: () => scarica([percorso]) })),
+    );
+  }));
+  $('#fileVuoto').classList.toggle('hidden', voci.length > 0);
+  $('#tabFile').classList.toggle('hidden', voci.length === 0);
+  aggiornaSel();
+}
+
+function aggiornaSel() {
+  const file = voci.filter(v => !v.cartella).map(v => unisci(cartella, v.nome));
+  for (const p of [...selezione]) if (!file.includes(p)) selezione.delete(p);
+  const n = selezione.size;
+  $('#btnScaricaSel').disabled = n === 0;
+  $('#btnScaricaSel').textContent = n ? `Scarica ${n} file` : 'Scarica';
+  const tutti = $('#chkTutti');
+  tutti.checked = n > 0 && n === file.length;
+  tutti.indeterminate = n > 0 && n < file.length;
+  tutti.disabled = file.length === 0;
+  document.querySelectorAll('#fileBody tr').forEach((tr, i) => tr.classList.toggle('sel', selezione.has(unisci(cartella, voci[i].nome))));
+}
+$('#chkTutti').addEventListener('change', e => {
+  const file = voci.filter(v => !v.cartella).map(v => unisci(cartella, v.nome));
+  selezione.clear(); if (e.target.checked) file.forEach(p => selezione.add(p));
+  document.querySelectorAll('#fileBody .chk input').forEach(c => { c.checked = e.target.checked; });
+  aggiornaSel();
+});
+$('#btnSu').addEventListener('click', () => vai(padre(cartella)));
+$('#btnAggiorna').addEventListener('click', () => vai(cartella));
+$('#btnScaricaSel').addEventListener('click', () => { scarica([...selezione]); selezione.clear(); aggiornaSel(); });
+document.addEventListener('keydown', e => {
+  if ($('#app').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
+  if (e.target.matches('input, select, textarea')) return;
+  if (e.key === 'Backspace' || (e.metaKey && e.key === 'ArrowUp')) { e.preventDefault(); if (cartella !== '/') vai(padre(cartella)); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'r') { e.preventDefault(); vai(cartella); }
+});
+
+/* ---------- scaricare ---------- */
+async function scarica(percorsi) {
+  if (!percorsi.length) return;
+  try {
+    await api('/api/scarica', { percorsi });
+    toast(percorsi.length === 1 ? 'Scarico ' + percorsi[0].split('/').pop() : `Scarico ${percorsi.length} file`);
+    sonda(true);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function caricaPref() {
+  try { const p = await api('/api/preferenze'); $('#destPath').textContent = p.cartellaDownload; } catch (e) {}
+}
+$('#btnCambiaDest').addEventListener('click', async () => {
+  try { const p = await api('/api/scegli-cartella', {}); if (!p.annullato) { $('#destPath').textContent = p.cartellaDownload; toast('I file scaricati andranno in ' + p.cartellaDownload); } }
+  catch (e) { toast(e.message, true); }
+});
+$('#btnApriDest').addEventListener('click', () => api('/api/apri-cartella', {}).catch(e => toast(e.message, true)));
+
+/* ---------- caricare ---------- */
+let invii = 0;   // file in preparazione (browser → app)
+async function carica(files) {
+  files = [...files];
+  if (!files.length || !attiva) return;
+  const dest = cartella;
+  const esistenti = new Set(voci.filter(v => !v.cartella).map(v => v.nome));
+  const doppi = files.filter(f => esistenti.has(f.name));
+  if (doppi.length) {
+    const corpo = h('div', {}, h('p', { text: doppi.length === 1 ? 'Questo file c\'è già sul server e verrà sostituito:' : `Questi ${doppi.length} file ci sono già sul server e verranno sostituiti:` }),
+      h('ul', { class: 'dlg-list' }, ...doppi.slice(0, 30).map(f => h('li', { text: f.name }))));
+    const scelta = await dialogo('Sostituire i file?', corpo, [
+      { label: 'Annulla', value: 'no', cancel: true },
+      ...(doppi.length < files.length ? [{ label: 'Salta questi', value: 'salta' }] : []),
+      { label: 'Sostituisci', value: 'si', primary: true }]);
+    if (scelta === 'no' || scelta === undefined) return;
+    if (scelta === 'salta') files = files.filter(f => !esistenti.has(f.name));
+  }
+  for (const f of files) {
+    invii++; disegnaJobs();
+    status(`Preparo ${f.name}…`);
+    try {
+      const r = await fetch(`/api/carica?cartella=${encodeURIComponent(dest)}&nome=${encodeURIComponent(f.name)}`,
+        { method: 'POST', headers: { 'X-Ngftp': '1', 'Content-Type': 'application/octet-stream' }, body: f });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.errore || 'Errore ' + r.status);
+      attesiSu.set(j.lavoro, dest);
+    } catch (e) { toast(f.name + ': ' + e.message, true); }
+    finally { invii--; }
+    sonda(true);
+  }
+  status(`${files.length} file in coda per ${dest}`);
+}
+$('#btnCarica').addEventListener('click', () => $('#fileInput').click());
+$('#fileInput').addEventListener('change', e => { carica(e.target.files); e.target.value = ''; });
+
+// trascina e rilascia
+let dragN = 0;
+const haFile = e => [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragenter', e => { if (!haFile(e) || !attiva) return; e.preventDefault(); dragN++; $('#drop').classList.remove('hidden'); });
+document.addEventListener('dragleave', e => { if (!haFile(e)) return; dragN = Math.max(0, dragN - 1); if (!dragN) $('#drop').classList.add('hidden'); });
+document.addEventListener('dragover', e => { if (haFile(e)) e.preventDefault(); });
+document.addEventListener('drop', e => {
+  if (!haFile(e)) return;
+  e.preventDefault(); dragN = 0; $('#drop').classList.add('hidden');
+  if (!attiva) return;
+  const items = [...e.dataTransfer.items];
+  const cartelle = items.filter(it => it.webkitGetAsEntry && it.webkitGetAsEntry()?.isDirectory).length;
+  const files = [...e.dataTransfer.files].filter((f, i) => !(items[i]?.webkitGetAsEntry && items[i].webkitGetAsEntry()?.isDirectory));
+  if (cartelle) toast(cartelle === 1 ? 'Le cartelle non si caricano: trascina i file che contiene.' : `${cartelle} cartelle saltate: trascina i file che contengono.`, true);
+  carica(files);
+});
+
+/* ---------- trasferimenti ---------- */
+let LAVORI = [];
+const attesiSu = new Map();  // lavoro di caricamento → cartella remota da aggiornare
+function disegnaJobs() {
+  const ul = $('#jobs');
+  const lista = [...LAVORI].reverse();
+  $('#jobsVuoto').classList.toggle('hidden', lista.length > 0 || invii > 0);
+  const righe = [];
+  if (invii > 0) righe.push(h('li', { class: 'job' },
+    h('div', { class: 'job-top' }, h('span', { class: 'job-dir', text: '↑' }), h('span', { class: 'job-name', text: invii === 1 ? 'Preparo 1 file…' : `Preparo ${invii} file…` })),
+    h('div', { class: 'bar indet' }, h('i'))));
+  for (const l of lista) {
+    const pct = l.totale ? Math.min(100, Math.round(l.fatto / l.totale * 100)) : (l.stato === 'fatto' ? 100 : 0);
+    const testoStato = { attesa: 'in coda', 'in corso': pct + '%', fatto: l.tipo === 'su' ? 'caricato ✓' : 'scaricato ✓', errore: 'errore', annullato: 'annullato' }[l.stato];
+    const indet = l.stato === 'in corso' && !l.totale;
+    righe.push(h('li', { class: 'job' },
+      h('div', { class: 'job-top' },
+        h('span', { class: 'job-dir', title: l.tipo === 'su' ? 'Caricamento' : 'Download', text: l.tipo === 'su' ? '↑' : '↓' }),
+        h('span', { class: 'job-name', title: l.remoto, text: l.nome }),
+        l.stato === 'attesa' || l.stato === 'in corso'
+          ? h('button', { class: 'btn icon', 'aria-label': 'Annulla ' + l.nome, title: 'Annulla', text: '✕', onclick: () => api('/api/annulla', { id: l.id }).then(() => sonda(true)) })
+          : l.stato === 'fatto' && l.tipo === 'giu' && l.locale
+            ? h('button', { class: 'btn small', text: 'Mostra', title: 'Mostra nel Finder', onclick: () => api('/api/mostra', { percorso: l.locale }) })
+            : null),
+      l.stato === 'fatto' || l.stato === 'annullato' ? null :
+        h('div', { class: 'bar' + (l.stato === 'errore' ? ' err' : '') + (indet ? ' indet' : '') }, h('i', { style: `width:${l.stato === 'errore' ? 100 : pct}%` })),
+      h('div', { class: 'job-info' },
+        h('span', { class: 'st-' + l.stato, text: testoStato }),
+        h('span', { text: l.totale ? (l.stato === 'in corso' ? fmtDim(l.fatto) + ' di ' : '') + fmtDim(l.totale) : (l.fatto ? fmtDim(l.fatto) : '') })),
+      l.errore ? h('div', { class: 'job-err', text: l.errore }) : null));
+  }
+  ul.replaceChildren(...righe);
+}
+$('#btnPulisci').addEventListener('click', async () => { await api('/api/pulisci', {}).catch(() => {}); sonda(true); });
+
+/* il ping tiene vivo il server e porta lo stato dei trasferimenti */
+let timerSonda = null, statoPrima = {};
+async function sonda(subito) {
+  clearTimeout(timerSonda);
+  let attivi = false;
+  try {
+    const r = await api('/api/ping');
+    LAVORI = r.trasferimenti || [];
+    attivi = LAVORI.some(l => l.stato === 'attesa' || l.stato === 'in corso');
+    let aggiorna = false;
+    for (const l of LAVORI) {
+      if (statoPrima[l.id] !== l.stato) {
+        if (l.stato === 'fatto' && l.tipo === 'su' && attesiSu.get(l.id) === cartella && attiva) aggiorna = true;
+        if (l.stato === 'errore' && statoPrima[l.id]) toast(l.nome + ': ' + l.errore, true);
+        statoPrima[l.id] = l.stato;
+      }
+    }
+    if (!attivi && !invii && LAVORI.some(l => statoPrima['_fine_' + l.id] === undefined && l.stato === 'fatto')) {
+      const nuovi = LAVORI.filter(l => statoPrima['_fine_' + l.id] === undefined && l.stato === 'fatto');
+      nuovi.forEach(l => { statoPrima['_fine_' + l.id] = 1; });
+      if (subito !== 'avvio' && nuovi.length) {
+        const su = nuovi.filter(l => l.tipo === 'su').length, giu = nuovi.length - su;
+        toast([su && `Caricati ✓ ${su} file`, giu && `Scaricati ✓ ${giu} file`].filter(Boolean).join(' · '));
+      }
+    }
+    if (aggiorna) vai(cartella);
+    disegnaJobs();
+  } catch (e) { /* il server potrebbe essersi chiuso: riprova */ }
+  timerSonda = setTimeout(sonda, attivi || invii ? 700 : 8000);
+}
+
+window.addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/ciao'); } catch (e) {} });
+
+/* ---------- avvio ---------- */
+(async () => {
+  try { await caricaConnessioni(); } catch (e) { toast(e.message, true); }
+  caricaPref();
+  sonda('avvio');
+})();
+</script>
+</body>
+</html>
