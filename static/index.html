@@ -73,6 +73,7 @@ header.top { display: flex; align-items: center; gap: .8rem; padding: .6rem 1rem
 .nav-item { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--panel-2); border-radius: 6px; padding: .5rem .7rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-width: 0; }
 .nav-item:hover { border-color: var(--primary); }
 .badge { font-family: var(--mono); font-size: .66rem; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3rem; }
+.badge.warn { color: var(--warn); border-color: var(--warn); }
 .badge.sec { color: var(--primary); border-color: var(--primary); }
 .el-row { display: flex; align-items: center; gap: .3rem; }
 .el-row .nav-item { flex: 1; min-width: 0; }
@@ -171,7 +172,6 @@ dialog fieldset { background: transparent; }
 }
 @media (prefers-reduced-motion: reduce) { #toast, .bar > i { transition: none; } .bar.indet > i { animation: none; } }
 </style>
-<script>try { if (localStorage.getItem('ngftp:tema') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
 </head>
 <body>
 
@@ -261,10 +261,10 @@ dialog fieldset { background: transparent; }
     </div>
     <div class="field"><label for="cProto">Protocollo</label>
       <select id="cProto">
-        <option value="ftp">FTP</option>
-        <option value="ftps">FTPS – FTP protetto con TLS</option>
+        <option value="ftps">FTPS – protetto con TLS (consigliato)</option>
+        <option value="ftp">FTP – senza protezione</option>
       </select>
-      <span class="hint">Se il tuo hosting lo permette, scegli FTPS: la password non viaggia in chiaro.</span>
+      <span class="hint">Con FTP semplice password e file viaggiano in chiaro: usalo solo se il server non accetta FTPS.</span>
     </div>
     <div class="grid2">
       <div class="field"><label for="cUtente">Utente</label><input type="text" id="cUtente" autocomplete="off" spellcheck="false"></div>
@@ -276,7 +276,7 @@ dialog fieldset { background: transparent; }
     <div class="field"><label for="cCartella">Cartella iniziale</label><input type="text" id="cCartella" placeholder="es. /public_html" spellcheck="false">
       <span class="hint">Lascia vuoto per partire dalla cartella principale del tuo utente.</span></div>
     <label class="check-row hidden" for="cNoVerifica" id="rowNoVerifica"><input type="checkbox" id="cNoVerifica">
-      <span>Non controllare il certificato<span class="hint" style="display:block">Solo se il server usa un certificato non valido per il suo indirizzo (capita con alcuni hosting).</span></span></label>
+      <span>Non controllare il certificato<span class="hint" style="display:block">Sconsigliato: senza controllo un finto server potrebbe ricevere la tua password. Prova prima l'indirizzo scritto nel certificato (chiedilo all'hosting).</span></span></label>
     <div class="dlg-actions">
       <button type="button" class="btn danger hidden" id="btnElimina">Elimina</button>
       <span class="grow"></span>
@@ -291,6 +291,7 @@ dialog fieldset { background: transparent; }
 
 <script>
 'use strict';
+const GETTONE = window.NGFTP_GETTONE || '';
 const $ = (sel, root = document) => root.querySelector(sel);
 
 function h(tag, props = {}, ...kids) {
@@ -335,14 +336,9 @@ function dialogo(titolo, corpo, bottoni = [{ label: 'OK', value: true, primary: 
 const conferma = (titolo, testo, si = 'Sì', no = 'Annulla', danger = false) =>
   dialogo(titolo, testo, [{ label: no, value: false, cancel: true }, { label: si, value: true, primary: !danger, danger }]);
 
-const store = {
-  get(k) { try { return localStorage.getItem('ngftp:' + k); } catch (e) { return null; } },
-  set(k, v) { try { v == null ? localStorage.removeItem('ngftp:' + k) : localStorage.setItem('ngftp:' + k, v); } catch (e) {} },
-};
-
 /* ---------- chiamate al server locale ---------- */
 async function api(percorso, dati, metodo) {
-  const opt = { method: metodo || (dati === undefined ? 'GET' : 'POST'), headers: { 'X-Ngftp': '1' } };
+  const opt = { method: metodo || (dati === undefined ? 'GET' : 'POST'), headers: { 'X-Ngftp': GETTONE } };
   if (dati !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(dati); }
   let r;
   try { r = await fetch(percorso, opt); }
@@ -370,11 +366,10 @@ function applyTheme(t) {
   else delete document.documentElement.dataset.theme;
   $('#btnTheme').textContent = 'Tema: ' + (t === 'light' ? 'chiaro' : 'scuro');
 }
-let tema = store.get('tema') === 'light' ? 'light' : 'dark';
-applyTheme(tema);
+let tema = 'dark';
 $('#btnTheme').addEventListener('click', () => {
   tema = tema === 'light' ? 'dark' : 'light';
-  store.set('tema', tema === 'light' ? 'light' : null);
+  api('/api/tema', { tema }).catch(() => {});
   applyTheme(tema);
 });
 
@@ -399,7 +394,7 @@ async function caricaConnessioni() {
       h('span', { class: 'el-text' },
         h('span', { class: 'el-title', text: c.nome }),
         h('span', { class: 'el-sub', text: (c.utente ? c.utente + '@' : '') + c.host + (c.porta && c.porta !== 21 ? ':' + c.porta : '') })),
-      h('span', { class: 'badge' + (c.protocollo === 'ftps' ? ' sec' : ''), text: c.protocollo.toUpperCase() })),
+      h('span', { class: 'badge' + (c.protocollo === 'ftps' ? (c.noVerifica ? ' warn' : ' sec') : ' warn'), text: c.protocollo.toUpperCase() })),
     h('button', { class: 'btn icon', title: 'Modifica', 'aria-label': 'Modifica ' + c.nome, onclick: () => apriEditor(c), text: '✎' }),
   )));
 }
@@ -411,7 +406,7 @@ function apriEditor(c) {
   $('#cNome').value = c ? c.nome : '';
   $('#cHost').value = c ? c.host : '';
   $('#cPorta').value = c ? c.porta : 21;
-  $('#cProto').value = c ? c.protocollo : 'ftp';
+  $('#cProto').value = c ? c.protocollo : 'ftps';
   $('#cUtente').value = c ? c.utente : '';
   $('#cPw').value = '';
   $('#cPw').placeholder = c && c.haPassword ? '•••••••• (salvata)' : '';
@@ -442,9 +437,9 @@ $('#formConn').addEventListener('submit', async e => {
     password: ricorda ? $('#cPw').value : '', dimenticaPassword: !ricorda,
   };
   try {
-    await api('/api/salva-connessione', dati);
-    $('#dlgConn').close();
-    toast('Salvata ✓ ' + (dati.nome || dati.host));
+    const r = await api('/api/salva-connessione', dati);
+    $('#dlgConn').close(); $('#cPw').value = '';
+    toast(r.passwordRimossa ? 'Salvata ✓ Hai cambiato server o protezione: riscrivi la password al prossimo collegamento.' : 'Salvata ✓ ' + (dati.nome || dati.host));
     await caricaConnessioni();
   } catch (err) { toast(err.message, true); }
 });
@@ -471,7 +466,13 @@ async function chiediPassword(c) {
   return { pw: inp.value, ricorda: ric.checked };
 }
 
+const chiaroOk = new Set();   // connessioni FTP semplice confermate in questa sessione
 async function connetti(c, bottone) {
+  const inChiaro = c.protocollo === 'ftp' && c.utente && c.utente.toLowerCase() !== 'anonymous';
+  if (inChiaro && !chiaroOk.has(c.id)) {
+    if (!await conferma('Password non protetta', `"${c.nome}" usa FTP semplice: chi controlla la rete può leggere password e file. Se il server lo permette, passa a FTPS con la matita ✎.`, 'Collegati comunque')) return;
+    chiaroOk.add(c.id);
+  }
   let password;
   if (!c.haPassword && c.utente && c.utente.toLowerCase() !== 'anonymous') {
     const r = await chiediPassword(c);
@@ -483,7 +484,7 @@ async function connetti(c, bottone) {
   }
   if (bottone) { bottone.disabled = true; bottone.querySelector('.el-sub').textContent = 'mi collego…'; }
   try {
-    const r = await api('/api/connetti', { id: c.id, password });
+    const r = await api('/api/connetti', { id: c.id, password, inChiaro });
     attiva = r.connessione;
     $('#topSub').textContent = attiva.nome + ' · ' + (attiva.utente ? attiva.utente + '@' : '') + attiva.host;
     document.title = attiva.nome + ' · Ngftp';
@@ -608,7 +609,7 @@ async function scarica(percorsi) {
 }
 
 async function caricaPref() {
-  try { const p = await api('/api/preferenze'); $('#destPath').textContent = p.cartellaDownload; } catch (e) {}
+  try { const p = await api('/api/preferenze'); $('#destPath').textContent = p.cartellaDownload; tema = p.tema === 'light' ? 'light' : 'dark'; applyTheme(tema); } catch (e) {}
 }
 $('#btnCambiaDest').addEventListener('click', async () => {
   try { const p = await api('/api/scegli-cartella', {}); if (!p.annullato) { $('#destPath').textContent = p.cartellaDownload; toast('I file scaricati andranno in ' + p.cartellaDownload); } }
@@ -639,7 +640,7 @@ async function carica(files) {
     status(`Preparo ${f.name}…`);
     try {
       const r = await fetch(`/api/carica?cartella=${encodeURIComponent(dest)}&nome=${encodeURIComponent(f.name)}`,
-        { method: 'POST', headers: { 'X-Ngftp': '1', 'Content-Type': 'application/octet-stream' }, body: f });
+        { method: 'POST', headers: { 'X-Ngftp': GETTONE, 'Content-Type': 'application/octet-stream' }, body: f });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.errore || 'Errore ' + r.status);
       attesiSu.set(j.lavoro, dest);
@@ -734,8 +735,6 @@ async function sonda(subito) {
   } catch (e) { /* il server potrebbe essersi chiuso: riprova */ }
   timerSonda = setTimeout(sonda, attivi || invii ? 700 : 8000);
 }
-
-window.addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/ciao'); } catch (e) {} });
 
 /* ---------- avvio ---------- */
 (async () => {

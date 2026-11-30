@@ -1,38 +1,44 @@
 #!/usr/bin/env python3
 """Ngftp – carica e scarica file dai tuoi server FTP / FTPS.
 
-Solo libreria standard di Python. Il server ascolta su 127.0.0.1. Lo avvia e lo spegne Ngftp.app (mac/main.swift);
-lanciato a mano (python3 server.py --apri) si chiude da solo quando chiudi la pagina.
-Le connessioni stanno in ~/Library/Application Support/Ngftp/connessioni.json,
-le password nel Portachiavi di macOS (servizio "Ngftp").
+Solo libreria standard di Python (3.9+). Lo avvia e lo spegne Ngftp.app (mac/main.swift).
+Sicurezza:
+- ascolta su 127.0.0.1, su una porta scelta dal sistema a ogni avvio;
+- ogni chiamata /api/ richiede un gettone casuale, diverso a ogni avvio, che l'app
+  passa su stdin (mai in argomenti o variabili d'ambiente);
+- le password stanno nel Portachiavi e le legge solo Ngftp.app: qui arrivano su stdin,
+  quando servono, e restano soltanto in memoria.
 """
 import ftplib
+import hmac
 import json
 import logging
 import os
 import posixpath
 import re
+import secrets
 import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import uuid
+from socket import gaierror as socket_gaierror
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PORTA = int(os.environ.get("NGFTP_PORTA", 8791))
+PORTA = 0                # la sceglie il sistema in main()
+GETTONE = ""             # arriva da Ngftp.app in main()
 HOST = "127.0.0.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 DATI = os.environ.get("NGFTP_DATI") or os.path.expanduser("~/Library/Application Support/Ngftp")
-TMP = os.path.join(DATI, "tmp")
 FILE_CONN = os.path.join(DATI, "connessioni.json")
 FILE_PREF = os.path.join(DATI, "preferenze.json")
-SERVIZIO = os.environ.get("NGFTP_SERVIZIO", "Ngftp")
-TIMEOUT_INATTIVO = 150   # secondi senza segnali dalla finestra prima di chiudere
-TIMEOUT_CIAO = 6         # secondi dopo la chiusura della finestra
+TMP = ""                 # cartella privata (0700) creata in main()
+os.umask(0o077)          # tutto ciò che scrivo è leggibile solo dal mio utente
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("ngftp")
@@ -68,20 +74,63 @@ def preferenze():
 
 
 # ------------------------------------------------------------ Portachiavi
+class Portachiavi:
+    """Chiede le password a Ngftp.app: una richiesta JSON per riga su stdout,
+    una risposta per riga su stdin."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cond = threading.Condition()
+        self.risposte = {}
+        self.n = 0
+
+    def ascolta(self):
+        for riga in sys.stdin:
+            try:
+                r = json.loads(riga)
+            except ValueError:
+                continue
+            with self.cond:
+                self.risposte[r.get("n")] = r
+                self.cond.notify_all()
+        # stdin chiuso: l'app è uscita (anche per un arresto improvviso)
+        shutil.rmtree(TMP, ignore_errors=True)
+        os._exit(0)
+
+    def chiedi(self, op, **dati):
+        with self.lock:
+            self.n += 1
+            n = self.n
+            invia({"n": n, "op": op, **dati})
+            with self.cond:
+                # il Mac può chiedere una conferma all'utente: lascia il tempo
+                if not self.cond.wait_for(lambda: n in self.risposte, timeout=120):
+                    raise RuntimeError("Il Portachiavi non risponde.")
+                r = self.risposte.pop(n)
+        if not r.get("ok"):
+            raise RuntimeError("Il Portachiavi non ha permesso l'operazione. Riprova e, se il Mac "
+                               "chiede il permesso, scegli Consenti.")
+        return r
+
+
+def invia(d):
+    sys.stdout.write(json.dumps(d) + "\n")
+    sys.stdout.flush()
+
+
+CHIAVI = Portachiavi()
+
+
 def pw_salva(cid, nome, pw):
-    subprocess.run(["security", "add-generic-password", "-U", "-s", SERVIZIO, "-a", cid,
-                    "-l", f"Ngftp – {nome}", "-w", pw], check=True, capture_output=True)
+    CHIAVI.chiedi("salva", id=cid, nome=nome, pw=pw)
 
 
 def pw_leggi(cid):
-    r = subprocess.run(["security", "find-generic-password", "-s", SERVIZIO, "-a", cid, "-w"],
-                       capture_output=True, text=True)
-    return r.stdout.rstrip("\n") if r.returncode == 0 else None
+    return CHIAVI.chiedi("leggi", id=cid).get("pw")
 
 
 def pw_elimina(cid):
-    subprocess.run(["security", "delete-generic-password", "-s", SERVIZIO, "-a", cid],
-                   capture_output=True)
+    CHIAVI.chiedi("elimina", id=cid)
 
 
 # ------------------------------------------------------------------- FTP
@@ -101,6 +150,7 @@ def apri_ftp(c, pw):
     ftps = c.get("protocollo") == "ftps"
     if ftps:
         ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         if c.get("noVerifica"):
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
@@ -141,12 +191,17 @@ def data_mlsd(s):
 RE_DOS = re.compile(r"^(\d\d-\d\d-\d\d\d?\d?)\s+(\d\d:\d\d[AP]M)\s+(<DIR>|\d+)\s+(.+)$", re.I)
 
 
+def nome_valido(nome):
+    """Un server ostile può mandare nomi con / o caratteri di controllo: li ignoro."""
+    return nome not in ("", ".", "..") and "/" not in nome and not any(ord(c) < 32 or ord(c) == 127 for c in nome)
+
+
 def elenca(f, percorso):
     voci = []
     try:
         for nome, fatti in f.mlsd(percorso, facts=["type", "size", "modify"]):
             tipo = fatti.get("type", "").lower()
-            if tipo in ("cdir", "pdir") or nome in (".", ".."):
+            if tipo in ("cdir", "pdir") or not nome_valido(nome):
                 continue
             link = "slink" in tipo
             voci.append({
@@ -172,6 +227,8 @@ def elenca_list(f, percorso):
     for r in righe:
         m = RE_DOS.match(r)
         if m:
+            if not nome_valido(m.group(4)):
+                continue
             d = m.group(3)
             voci.append({"nome": m.group(4), "cartella": d.upper() == "<DIR>", "link": False,
                          "dimensione": None if d.upper() == "<DIR>" else int(d),
@@ -184,7 +241,7 @@ def elenca_list(f, percorso):
         link = perm.startswith("l")
         if link:
             nome = nome.split(" -> ")[0]
-        if nome in (".", ".."):
+        if not nome_valido(nome):
             continue
         voci.append({"nome": nome, "cartella": perm.startswith("d"), "link": link,
                      "dimensione": int(parti[4]) if parti[4].isdigit() and not perm.startswith("d") else None,
@@ -210,9 +267,6 @@ def messaggio_errore(e):
     if isinstance(e, ftplib.error_perm) and s.startswith("550"):
         return f"Il server non lo permette o il file non esiste: {s[4:]}"
     return s or e.__class__.__name__
-
-
-from socket import gaierror as socket_gaierror  # noqa: E402
 
 
 # ------------------------------------------------------- sessione di navigazione
@@ -335,7 +389,8 @@ class Trasferimenti:
                 self._fine(l, "errore", messaggio_errore(e))
 
     def _connessione(self, l):
-        chiave = (l["conn"]["id"], l["conn"].get("host"))
+        c = l["conn"]
+        chiave = (c["id"], c["host"], c["porta"], c["protocollo"], c["utente"], c.get("noVerifica"), l["pw"])
         if self.ftp and self.ftp_chiave == chiave:
             try:
                 self.ftp.voidcmd("NOOP")
@@ -365,14 +420,21 @@ class Trasferimenti:
                 l["totale"] = f.size(l["remoto"])
             except ftplib.all_errors:
                 pass
-            dest = libero(os.path.join(l["cartella"], l["nome"]))
-            parte = dest + ".part"
+            if not nome_valido(l["nome"]):
+                raise RuntimeError("Nome del file non valido.")
+            parte = os.path.join(l["cartella"], "." + uuid.uuid4().hex + ".part")
             try:
-                with open(parte, "wb") as fh:
+                # O_EXCL + O_NOFOLLOW: non scrivo mai sopra file o collegamenti già presenti
+                fd = os.open(parte, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "wb") as fh:
                     def scrivi(b):
                         fh.write(b)
                         avanza(b)
                     f.retrbinary("RETR " + l["remoto"], scrivi, blocksize=65536)
+                # quarantena: Gatekeeper controlla i programmi scaricati, come dal browser
+                subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine",
+                                f"0081;{int(time.time()):08x};Ngftp;", parte], check=True, capture_output=True)
+                dest = libero(os.path.join(l["cartella"], l["nome"]))
                 os.replace(parte, dest)
                 l["locale"] = dest
             finally:
@@ -382,45 +444,16 @@ class Trasferimenti:
 
 def libero(percorso):
     """Non sovrascrive: "foto.jpg" diventa "foto (1).jpg" se esiste già."""
-    if not os.path.exists(percorso):
+    if not os.path.lexists(percorso):
         return percorso
     radice, est = os.path.splitext(percorso)
     n = 1
-    while os.path.exists(f"{radice} ({n}){est}"):
+    while os.path.lexists(f"{radice} ({n}){est}"):
         n += 1
     return f"{radice} ({n}){est}"
 
 
 TRASF = Trasferimenti()
-
-
-# ------------------------------------------------------------- vita del server
-ULTIMO_SEGNALE = time.time()
-CIAO_A = None
-
-
-def sorveglia(server):
-    global CIAO_A
-    nativo = os.environ.get("NGFTP_NATIVO") == "1"
-    while True:
-        time.sleep(2)
-        if nativo:
-            # aperto da Ngftp.app: è la finestra nativa a spegnermi; esco da solo
-            # solo se l'app è sparita senza salutare (es. chiusura forzata)
-            if os.getppid() == 1:
-                log.info("app chiusa: esco")
-                SESSIONE.chiudi()
-                os._exit(0)
-            continue
-        if TRASF.attivi():
-            continue
-        ora = time.time()
-        finestra_chiusa = CIAO_A and ora - CIAO_A > TIMEOUT_CIAO and ULTIMO_SEGNALE < CIAO_A
-        if finestra_chiusa or ora - ULTIMO_SEGNALE > TIMEOUT_INATTIVO:
-            log.info("finestra chiusa: esco")
-            SESSIONE.chiudi()
-            shutil.rmtree(TMP, ignore_errors=True)
-            os._exit(0)
 
 
 # ------------------------------------------------------------------- HTTP
@@ -448,33 +481,31 @@ class Gestore(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
     def _host_ok(self):
-        return self.headers.get("Host", "") in (f"127.0.0.1:{PORTA}", f"localhost:{PORTA}")
+        return self.headers.get("Host", "") == f"{HOST}:{PORTA}"
 
     def _api_ok(self):
-        # l'intestazione personalizzata impedisce ad altri siti aperti nel browser
-        # di chiamare l'app (servirebbe un permesso CORS che non diamo)
-        return self._host_ok() and self.headers.get("X-Ngftp") == "1"
+        # gettone segreto: né altri programmi né altri utenti del Mac possono usare l'app
+        dato = self.headers.get("X-Ngftp", "").encode("utf-8", "replace")
+        origine = self.headers.get("Origin")
+        return (self._host_ok() and bool(GETTONE) and hmac.compare_digest(dato, GETTONE.encode())
+                and origine in (None, f"http://{HOST}:{PORTA}"))
 
     # --- GET
     def do_GET(self):
-        global ULTIMO_SEGNALE
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if not self._host_ok():
             return self._errore("host non valido", 403)
         if url.path in ("/", "/index.html"):
             return self._statico("index.html", "text/html; charset=utf-8")
-        if url.path == "/icona.png":
-            return self._statico("icona.png", "image/png")
         if not url.path.startswith("/api/"):
             return self._errore("non trovato", 404)
-        if url.path == "/api/ping" and self.headers.get("X-Ngftp") == "1":
-            ULTIMO_SEGNALE = time.time()
-            return self._json({"app": "ngftp", "collegato": bool(SESSIONE.conn),
-                               "trasferimenti": TRASF.elenco()})
         if not self._api_ok():
             return self._errore("richiesta non permessa", 403)
         try:
+            if url.path == "/api/ping":
+                return self._json({"app": "ngftp", "collegato": bool(SESSIONE.conn),
+                                   "trasferimenti": TRASF.elenco()})
             if url.path == "/api/connessioni":
                 lista = connessioni()
                 return self._json([{**c, "haPassword": bool(c.get("haPassword"))} for c in lista])
@@ -498,7 +529,13 @@ class Gestore(BaseHTTPRequestHandler):
                 corpo = f.read()
         except OSError:
             return self._errore("non trovato", 404)
+        nonce = secrets.token_urlsafe(16)
+        corpo = corpo.replace(b"<script>", b'<script nonce="' + nonce.encode() + b'">')
         self.send_response(200)
+        self.send_header("Content-Security-Policy",
+                         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; "
+                         "img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(corpo)))
         self.send_header("Cache-Control", "no-store")
@@ -507,14 +544,8 @@ class Gestore(BaseHTTPRequestHandler):
 
     # --- POST
     def do_POST(self):
-        global CIAO_A
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        if url.path == "/api/ciao" and self._host_ok():   # finestra chiusa (sendBeacon)
-            CIAO_A = time.time()
-            self.send_response(204)
-            self.end_headers()
-            return
         if not self._api_ok():
             return self._errore("richiesta non permessa", 403)
         try:
@@ -551,6 +582,16 @@ class Gestore(BaseHTTPRequestHandler):
             "noVerifica": bool(d.get("noVerifica")),
             "haPassword": vecchia.get("haPassword", False),
         }
+        # la password salvata vale solo per il server per cui l'hai scritta: se cambia la
+        # destinazione o la protezione diminuisce, va riscritta
+        rimossa = False
+        if vecchia and vecchia.get("haPassword") and not d.get("password"):
+            if (any(vecchia.get(k) != c[k] for k in ("host", "porta", "utente"))
+                    or (vecchia.get("protocollo") == "ftps" and c["protocollo"] == "ftp")
+                    or (c["noVerifica"] and not vecchia.get("noVerifica"))):
+                pw_elimina(cid)
+                c["haPassword"] = False
+                rimossa = True
         if d.get("password"):
             pw_salva(cid, c["nome"], d["password"])
             c["haPassword"] = True
@@ -560,7 +601,7 @@ class Gestore(BaseHTTPRequestHandler):
         lista = [x for x in lista if x["id"] != cid] + [c] if not vecchia else \
             [c if x["id"] == cid else x for x in lista]
         scrivi_json(FILE_CONN, lista)
-        return self._json(c)
+        return self._json({**c, "passwordRimossa": rimossa})
 
     def _p_elimina_connessione(self, d):
         cid = d.get("id")
@@ -579,6 +620,8 @@ class Gestore(BaseHTTPRequestHandler):
         c = next((x for x in connessioni() if x["id"] == d.get("id")), None)
         if not c:
             return self._errore("Connessione non trovata.", 404)
+        if c["protocollo"] == "ftp" and c["utente"].lower() not in ("", "anonymous") and not d.get("inChiaro"):
+            return self._errore("Con FTP semplice la password viaggia in chiaro: serve la tua conferma.")
         pw = d.get("password") or (pw_leggi(c["id"]) if c.get("haPassword") else "") or ""
         cartella = SESSIONE.apri(c, pw)
         return self._json({"connessione": c, "cartella": cartella})
@@ -634,10 +677,11 @@ class Gestore(BaseHTTPRequestHandler):
 
     def _p_scegli_cartella(self, d):
         attuale = preferenze()["cartellaDownload"]
-        script = ['-e', 'activate', '-e',
-                  'POSIX path of (choose folder with prompt "Dove salvo i file scaricati?" '
-                  f'default location (POSIX file "{attuale}"))']
-        r = subprocess.run(["osascript", *script], capture_output=True, text=True)
+        # il percorso passa come argomento, non dentro il codice AppleScript
+        script = ["-e", "on run argv", "-e", "activate", "-e",
+                  'return POSIX path of (choose folder with prompt "Dove salvo i file scaricati?" '
+                  "default location (POSIX file (item 1 of argv)))", "-e", "end run", attuale]
+        r = subprocess.run(["/usr/bin/osascript", *script], capture_output=True, text=True)
         if r.returncode != 0:
             return self._json({"annullato": True})
         p = preferenze()
@@ -645,30 +689,48 @@ class Gestore(BaseHTTPRequestHandler):
         scrivi_json(FILE_PREF, p)
         return self._json(p)
 
+    def _p_tema(self, d):
+        p = preferenze()
+        p["tema"] = "light" if d.get("tema") == "light" else "dark"
+        scrivi_json(FILE_PREF, p)
+        return self._json({"ok": True})
+
     def _p_apri_cartella(self, d):
-        subprocess.run(["open", preferenze()["cartellaDownload"]])
+        subprocess.run(["/usr/bin/open", preferenze()["cartellaDownload"]])
         return self._json({"ok": True})
 
     def _p_mostra(self, d):
         p = d.get("percorso") or ""
         if os.path.exists(p):
-            subprocess.run(["open", "-R", p])
+            subprocess.run(["/usr/bin/open", "-R", p])
         return self._json({"ok": True})
 
 
 def main():
-    os.makedirs(DATI, exist_ok=True)
-    shutil.rmtree(TMP, ignore_errors=True)
+    global PORTA, GETTONE, TMP
     try:
-        server = ThreadingHTTPServer((HOST, PORTA), Gestore)
-    except OSError:
-        log.info("Ngftp è già aperto sulla porta %s", PORTA)
-        sys.exit(0)
+        GETTONE = json.loads(sys.stdin.readline())["gettone"]
+    except (ValueError, KeyError, TypeError):
+        sys.exit("Ngftp si avvia aprendo Ngftp.app.")
+    if len(GETTONE) < 32:
+        sys.exit("gettone non valido")
+    os.makedirs(DATI, exist_ok=True)
+    os.chmod(DATI, 0o700)
+    for p in (FILE_CONN, FILE_CONN + ".bak", FILE_PREF, FILE_PREF + ".bak"):
+        if os.path.exists(p):
+            os.chmod(p, 0o600)
+    shutil.rmtree(os.path.join(DATI, "tmp"), ignore_errors=True)   # versioni precedenti
+    TMP = tempfile.mkdtemp(prefix="ngftp-")
+    threading.Thread(target=CHIAVI.ascolta, daemon=True).start()
+    try:
+        # sposta nel Portachiavi protetto le password salvate dalle versioni precedenti
+        CHIAVI.chiedi("migra", ids=[c["id"] for c in connessioni() if c.get("haPassword")])
+    except RuntimeError as e:
+        log.warning("migrazione password: %s", e)
+    server = ThreadingHTTPServer((HOST, 0), Gestore)
     server.daemon_threads = True
-    threading.Thread(target=sorveglia, args=(server,), daemon=True).start()
-    log.info("Ngftp su http://%s:%s/", HOST, PORTA)
-    if "--apri" in sys.argv:
-        subprocess.Popen(["open", f"http://{HOST}:{PORTA}/"])
+    PORTA = server.server_address[1]
+    invia({"op": "pronto", "porta": PORTA})
     server.serve_forever()
 
 

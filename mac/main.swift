@@ -2,23 +2,120 @@
 // Avvia server.py (dentro l'app), mostra l'interfaccia in una WKWebView
 // e spegne il server quando chiudi la finestra o premi ⌘Q.
 import Cocoa
+import Security
 import WebKit
 
-let PORTA = 8791
-let URL_APP = URL(string: "http://127.0.0.1:\(PORTA)/")!
+#if PROVA
+let SERVIZIO = "it.nglab.ngftp.prova"
+let SERVIZIO_VECCHIO = "NgftpProvaVecchio"
+#else
+let SERVIZIO = "it.nglab.ngftp"
+let SERVIZIO_VECCHIO = "Ngftp"      // voci create dalle prime versioni con /usr/bin/security
+#endif
+
+// MARK: Portachiavi (solo questa app, per come è firmata, legge le voci senza chiedere)
+enum Portachiavi {
+    static func base(_ id: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: SERVIZIO, kSecAttrAccount as String: id]
+    }
+    /// (riuscita, password): riuscita con nil = voce inesistente
+    static func leggi(_ id: String) -> (Bool, String?) {
+        var q = base(id)
+        q[kSecReturnData as String] = true
+        var r: CFTypeRef?
+        let st = SecItemCopyMatching(q as CFDictionary, &r)
+        if st == errSecItemNotFound { return (true, nil) }
+        guard st == errSecSuccess, let d = r as? Data, let s = String(data: d, encoding: .utf8) else { return (false, nil) }
+        return (true, s)
+    }
+    static func salva(_ id: String, _ nome: String, _ pw: String) -> Bool {
+        guard elimina(id) else { return false }
+        var q = base(id)
+        q[kSecAttrLabel as String] = "Ngftp – \(nome)"
+        q[kSecValueData as String] = Data(pw.utf8)
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+    static func elimina(_ id: String) -> Bool {
+        let st = SecItemDelete(base(id) as CFDictionary)
+        return st == errSecSuccess || st == errSecItemNotFound
+    }
+
+    // --- passaggio dalle prime versioni: quelle voci erano leggibili da /usr/bin/security
+    static func security(_ a: [String]) -> (Int32, String) {
+        let p = Process(), tubo = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = a
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = tubo               // "-g" scrive la password su stderr, nel tubo
+        do { try p.run() } catch { return (1, "") }
+        let d = tubo.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(data: d, encoding: .utf8) ?? "")
+    }
+    static func decodifica(_ uscita: String) -> String? {
+        guard let r = uscita.range(of: "password: ") else { return nil }
+        var t = String(uscita[r.upperBound...])
+        while t.hasSuffix("\n") { t.removeLast() }
+        if t.hasPrefix("0x") {               // caratteri non ASCII: esadecimale
+            var dati = Data()
+            let hex = Array(t.dropFirst(2).prefix { $0.isHexDigit })
+            guard hex.count % 2 == 0 else { return nil }
+            for i in stride(from: 0, to: hex.count, by: 2) { dati.append(UInt8(String(hex[i...i + 1]), radix: 16)!) }
+            return String(data: dati, encoding: .utf8)
+        }
+        guard t.count >= 2, t.hasPrefix("\""), t.hasSuffix("\"") else { return nil }
+        return String(t.dropFirst().dropLast())
+    }
+    static func migra(_ id: String) {
+        let voce = ["-s", SERVIZIO_VECCHIO, "-a", id]
+        guard security(["find-generic-password"] + voce).0 == 0 else { return }
+        let (ok, nuova) = leggi(id)
+        guard ok else { return }
+        if nuova == nil {
+            guard let pw = decodifica(security(["find-generic-password", "-g"] + voce).1), !pw.isEmpty,
+                  salva(id, "password", pw), leggi(id).1 == pw else { return }   // la vecchia resta finché la nuova non è verificata
+        }
+        _ = security(["delete-generic-password"] + voce)
+    }
+}
+
+/// L'app è integra (nessun file cambiato dopo la firma)? Impedisce che qualcuno modifichi
+/// server.py dentro l'app per farsi consegnare le password.
+func appIntegra() -> Bool {
+    var codice: SecStaticCode?
+    guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &codice) == errSecSuccess, let codice else { return false }
+    return SecStaticCodeCheckValidity(codice, [], nil) == errSecSuccess
+}
+
+func gettoneCasuale() -> String {
+    var b = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, b.count, &b) == errSecSuccess else { fatalError("casualità non disponibile") }
+    return b.map { String(format: "%02x", $0) }.joined()
+}
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, NSWindowDelegate {
     var window: NSWindow!
     var webView: WKWebView!
     var server: Process?
+    let versoServer = Pipe()
+    let daServer = Pipe()
+    let gettone = gettoneCasuale()
+    var porta = 0
+    var urlApp: URL { URL(string: "http://127.0.0.1:\(porta)/")! }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGPIPE, SIG_IGN)
         costruisciMenu()
+        guard appIntegra() else {
+            avviso("Ngftp è stata modificata", "I file dentro l'app non corrispondono alla sua firma. Per sicurezza non si apre: ricostruiscila con crea-app.sh.")
+            NSApp.terminate(nil)
+            return
+        }
         costruisciFinestra()
         DispatchQueue.global().async {
             let ok = self.avviaServer()
             DispatchQueue.main.async {
-                if ok { self.webView.load(URLRequest(url: URL_APP)) }
+                if ok { self.caricaPagina() }
                 else {
                     self.avviso("Ngftp non parte",
                                 "Non riesco ad avviare il motore dell'app. Controlla che Python 3 sia installato (nel Terminale: xcode-select --install) e guarda il file ~/Library/Logs/Ngftp.log.")
@@ -30,8 +127,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     // MARK: server Python
     func ping() -> [String: Any]? {
-        var req = URLRequest(url: URL_APP.appendingPathComponent("api/ping"), timeoutInterval: 1)
-        req.setValue("1", forHTTPHeaderField: "X-Ngftp")
+        guard porta > 0, server?.isRunning == true else { return nil }
+        var req = URLRequest(url: urlApp.appendingPathComponent("api/ping"), timeoutInterval: 1)
+        req.setValue(gettone, forHTTPHeaderField: "X-Ngftp")
         let sem = DispatchSemaphore(value: 0)
         var risposta: [String: Any]?
         URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -50,44 +148,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     func avviaServer() -> Bool {
-        if ping() != nil { return true }   // già acceso (un'altra finestra)
         guard let py = trovaPython(),
               let script = Bundle.main.path(forResource: "server", ofType: "py", inDirectory: "app") else { return false }
         let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Ngftp.log")
         try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
         let log = try? FileHandle(forWritingTo: logURL)
         log?.seekToEndOfFile()
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: py)
-        p.arguments = ["-I", script]
+        p.arguments = ["-I", "-B", "-X", "utf8", script]
         var env = ProcessInfo.processInfo.environment
-        env["NGFTP_NATIVO"] = "1"
-        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONUTF8"] = "1"
+        #if PROVA
+        env["NGFTP_DATI"] = NSTemporaryDirectory() + "NgftpProva"
+        #else
+        env.removeValue(forKey: "NGFTP_DATI")
+        #endif
         p.environment = env
-        p.standardOutput = log
+        p.standardInput = versoServer
+        p.standardOutput = daServer
         p.standardError = log
         do { try p.run() } catch { return false }
         server = p
-        for _ in 0..<80 {
-            if ping() != nil { return true }
+        let pronto = DispatchSemaphore(value: 0)
+        rispondi(["gettone": gettone])
+        Thread.detachNewThread { self.ascoltaServer(pronto) }
+        for _ in 0..<1300 {       // la migrazione delle password può aspettare un tuo consenso
+            if pronto.wait(timeout: .now() + 0.1) == .success { return ping() != nil }
             if !p.isRunning { return false }
-            Thread.sleep(forTimeInterval: 0.1)
         }
         return false
     }
 
+    func rispondi(_ d: [String: Any]) {
+        guard var riga = try? JSONSerialization.data(withJSONObject: d) else { return }
+        riga.append(10)
+        try? versoServer.fileHandleForWriting.write(contentsOf: riga)
+    }
+
+    /// Legge le richieste del motore (una riga JSON ciascuna) e risponde.
+    func ascoltaServer(_ pronto: DispatchSemaphore) {
+        var resto = Data()
+        while true {
+            let d = daServer.fileHandleForReading.availableData
+            if d.isEmpty { return }
+            resto.append(d)
+            while let i = resto.firstIndex(of: 10) {
+                let riga = resto[resto.startIndex..<i]
+                resto = Data(resto[(i + 1)...])
+                guard let j = try? JSONSerialization.jsonObject(with: riga) as? [String: Any],
+                      let op = j["op"] as? String else { continue }
+                let id = j["id"] as? String ?? ""
+                var r: [String: Any] = ["n": j["n"] ?? 0, "ok": true]
+                switch op {
+                case "pronto":
+                    porta = j["porta"] as? Int ?? 0
+                    pronto.signal()
+                    continue
+                case "leggi":
+                    let (ok, pw) = Portachiavi.leggi(id)
+                    r["ok"] = ok
+                    if let pw { r["pw"] = pw }
+                case "salva":
+                    r["ok"] = Portachiavi.salva(id, j["nome"] as? String ?? "", j["pw"] as? String ?? "")
+                case "elimina":
+                    r["ok"] = Portachiavi.elimina(id)
+                case "migra":
+                    for id in j["ids"] as? [String] ?? [] { Portachiavi.migra(id) }
+                default:
+                    r["ok"] = false
+                }
+                rispondi(r)
+            }
+        }
+    }
+
     func fermaServer() {
         guard let p = server, p.isRunning else { return }
-        p.terminate()
-        p.waitUntilExit()
+        try? versoServer.fileHandleForWriting.close()     // il motore pulisce ed esce
+        for _ in 0..<20 where p.isRunning { Thread.sleep(forTimeInterval: 0.1) }
+        if p.isRunning { p.terminate() }
+    }
+
+    /// Il gettone entra solo nella pagina dell'app, e solo ora che l'indirizzo è noto.
+    func caricaPagina() {
+        let js = "if (location.origin === 'http://127.0.0.1:\(porta)') window.NGFTP_GETTONE = '\(gettone)';"
+        webView.configuration.userContentController.addUserScript(
+            WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView.load(URLRequest(url: urlApp))
     }
 
     // MARK: finestra
     func costruisciFinestra() {
         let conf = WKWebViewConfiguration()
-        conf.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        conf.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: .zero, configuration: conf)
         webView.uiDelegate = self
         webView.navigationDelegate = self
@@ -127,16 +284,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         pannello.beginSheetModal(for: window) { r in completionHandler(r == .OK ? pannello.urls : nil) }
     }
 
-    // nessuna navigazione fuori dall'app: i link esterni vanno nel browser
+    // la finestra mostra solo la pagina dell'app, nient'altro
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let u = action.request.url, u.host != "127.0.0.1", u.scheme?.hasPrefix("http") == true {
-            NSWorkspace.shared.open(u)
-            decisionHandler(.cancel)
-            return
-        }
-        if action.request.url?.isFileURL == true { decisionHandler(.cancel); return }
-        decisionHandler(.allow)
+        let u = action.request.url
+        let nostra = u?.scheme == "http" && u?.host == "127.0.0.1" && u?.port == porta && porta > 0
+        decisionHandler(nostra ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,

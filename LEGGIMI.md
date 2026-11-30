@@ -8,7 +8,7 @@ o chiudendo la finestra. Se c'è un trasferimento in corso, prima di chiudere ch
 Puoi trascinare Ngftp.app in Applicazioni e tenerla nel Dock (tasto destro sull'icona → Opzioni → Mantieni nel Dock).
 
 ## Uso
-- **+ Nuova connessione**: inserisci indirizzo, porta, utente e password. Scegli FTPS se l'hosting lo permette.
+- **+ Nuova connessione**: inserisci indirizzo, porta, utente e password. Usa FTPS; scegli FTP solo se il server non lo accetta (l'app ti avvisa).
 - Clicca una connessione per collegarti. La matita ✎ serve per modificarla o eliminarla.
 - **Caricare**: usa "Carica file…" oppure trascina i file nella lista. Vanno nella cartella che stai guardando.
   Se un file esiste già sul server, l'app chiede prima di sostituirlo.
@@ -19,7 +19,8 @@ Puoi trascinare Ngftp.app in Applicazioni e tenerla nel Dock (tasto destro sull'
 
 ## Dove finiscono i dati
 - Connessioni: `~/Library/Application Support/Ngftp/connessioni.json`
-- Password: nel **Portachiavi** di macOS, voci "Ngftp – nome". Non stanno mai in un file.
+- Password: nel **Portachiavi** di macOS, servizio "it.nglab.ngftp". Non stanno mai in un file.
+  Dopo aver ricostruito l'app il Mac può chiedere il permesso di leggerle: scegli **Consenti sempre**.
 - Registro degli errori: `~/Library/Logs/Ngftp.log`
 
 ## Modificare l'app
@@ -36,5 +37,6 @@ Dopo una modifica lancia `./crea-app.sh` per ricostruire Ngftp.app.
 
 ## Problemi comuni
 - **"Il certificato del server non è valido"** (FTPS): capita con alcuni hosting.
-  Modifica la connessione e spunta "Non controllare il certificato".
+  Prova prima l'indirizzo scritto nel certificato (chiedilo all'hosting). "Non controllare il certificato"
+  è l'ultima scelta: un finto server potrebbe ricevere la password, che infatti va riscritta.
 - **La finestra non si apre**: guarda `~/Library/Logs/Ngftp.log`.

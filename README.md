@@ -28,21 +28,31 @@ pulita, senza i pannelli e le opzioni di un client completo.
 
 ## Sicurezza
 
-- **Password nel Portachiavi di macOS**, mai salvate in file
-- Il motore ascolta solo su `127.0.0.1`
-- Le chiamate all'API locale richiedono un'intestazione personalizzata e un `Host` valido:
-  così le pagine web aperte nel browser non possono usare l'app (protezione da CSRF e DNS rebinding)
-- **FTPS** con verifica del certificato attiva per impostazione predefinita
-- Solo libreria standard di Python: nessuna dipendenza esterna da aggiornare
+- **Password nel Portachiavi di macOS**, create da Ngftp.app: un altro programma che prova a leggerle
+  fa comparire una richiesta di consenso. Mai in file, argomenti o variabili d'ambiente
+- **API locale protetta**: solo `127.0.0.1`, porta scelta a ogni avvio, gettone casuale di 256 bit
+  diverso a ogni avvio, controllo di `Host` e `Origin`, Content Security Policy
+- **La password vale per un solo server**: se cambi indirizzo, porta o utente, o riduci la protezione,
+  quella salvata viene eliminata
+- **FTPS consigliato e predefinito** (TLS 1.2+, certificato verificato). Con FTP semplice l'app avvisa
+  prima di collegarsi: la password viaggia in chiaro
+- **File scaricati in quarantena**, come quelli del browser; nomi di file ostili rifiutati
+- L'app non si apre se i suoi file non corrispondono alla firma; hardened runtime attivo
+
+Limiti: la firma è locale (non c'è un account Apple Developer). Nessuna app può proteggere del tutto
+le password da un malware già attivo con il tuo utente.
+
+**Se hai usato la versione 1.0**: aggiorna e apri l'app (le password vengono spostate da sole).
+Per prudenza cambia le password FTP salvate con quella versione.
 
 ## Architettura
 
 ```
 Ngftp.app
 ├── finestra nativa (Swift + WKWebView)   mac/main.swift
-│     avvia e chiude il motore, gestisce Dock, menu e scelta dei file
+│     avvia e chiude il motore, gestisce Portachiavi, Dock, menu e scelta dei file
 ├── motore FTP (Python, ftplib)            server.py
-│     server HTTP locale su 127.0.0.1, coda dei trasferimenti, Portachiavi via `security`
+│     server HTTP locale su 127.0.0.1, coda dei trasferimenti, senza accesso diretto al Portachiavi
 └── interfaccia (HTML, CSS, JavaScript)    static/index.html
 ```
 

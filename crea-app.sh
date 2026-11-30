@@ -29,8 +29,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleName</key><string>Ngftp</string>
   <key>CFBundleDisplayName</key><string>Ngftp</string>
   <key>CFBundleIdentifier</key><string>it.nglab.ngftp</string>
-  <key>CFBundleVersion</key><string>1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1.1</string>
+  <key>CFBundleShortVersionString</key><string>1.1</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>Ngftp</string>
   <key>CFBundleIconFile</key><string>Ngftp</string>
@@ -43,6 +43,7 @@ EOF
 
 # finestra nativa (Swift + WebKit): icona nel Dock, ⌘Q, niente browser
 xcrun swiftc -O -o "$APP/Contents/MacOS/Ngftp" mac/main.swift -framework Cocoa -framework WebKit
-codesign --force --deep -s - "$APP" 2>/dev/null || true
-touch "$APP"
+# -o runtime: impedisce ad altri programmi di inserire codice nell'app per leggere le password
+codesign --force --options runtime --sign - "$APP"
+codesign --verify --strict "$APP"
 echo "Creata $(pwd)/$APP"
