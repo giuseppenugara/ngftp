@@ -15,6 +15,9 @@ Puoi trascinare Ngftp.app in Applicazioni e tenerla nel Dock (tasto destro sull'
 - **Scaricare**: usa "Scarica" sulla riga, oppure doppio clic sul file, oppure spunta più file e premi "Scarica N file".
   I file vanno nella cartella indicata a destra (all'inizio Download). Con "Cambia…" scegli un'altra cartella.
   Se un file con lo stesso nome c'è già sul Mac, l'app non lo sovrascrive: salva "nome (1)".
+- **Rinominare**: matita ✎ sulla riga. Se il nome è già usato in quella cartella, l'app non sovrascrive.
+- **Eliminare**: cestino sulla riga, oppure spunta più file e premi "Elimina N file". Chiede sempre conferma
+  e non si può annullare: sul server non c'è un cestino. Le cartelle si eliminano solo se sono vuote.
 - Tasti: ⌫ oppure ⌘↑ per la cartella superiore, ⌘R per aggiornare.
 
 ## Dove finiscono i dati

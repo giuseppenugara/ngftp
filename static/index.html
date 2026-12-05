@@ -88,6 +88,8 @@ legend { font-family: var(--mono); font-size: .72rem; text-transform: uppercase;
 .field { display: flex; flex-direction: column; gap: .25rem; margin-top: .7rem; }
 .field > label { font-size: .85rem; font-weight: 500; }
 .hint { font-size: .78rem; color: var(--muted); }
+.error-text { color: var(--danger); font-size: .78rem; font-family: var(--mono); }
+.error-text:empty { display: none; }
 .req::after { content: " *"; color: var(--danger); }
 input[type=text], input[type=password], input[type=number], select {
   width: 100%; background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: .5rem .6rem; height: 2.5rem; line-height: 1.2; }
@@ -109,6 +111,11 @@ table.data td.num, table.data th.num { text-align: right; font-family: var(--mon
 table.data td.date { font-family: var(--mono); font-size: .78rem; color: var(--muted); white-space: nowrap; }
 table.data td.chk, table.data th.chk { width: 2rem; padding-right: 0; }
 table.data td.act { width: 1%; text-align: right; }
+.row-act { display: flex; gap: .3rem; justify-content: flex-end; align-items: center; }
+.btn.icon.danger { color: var(--danger); border-color: var(--line-strong); }
+.btn.icon.danger:hover { border-color: var(--danger); }
+.btn.icon svg { width: 14px; height: 14px; display: block; }
+.row-act .btn.icon { height: 26px; display: inline-grid; place-items: center; }
 .chk input { width: 16px; height: 16px; accent-color: var(--primary); vertical-align: middle; }
 .fname { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; }
 .fname span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -213,6 +220,7 @@ dialog fieldset { background: transparent; }
           <nav class="crumbs" id="crumbs" aria-label="Percorso"></nav>
         </div>
         <div class="row">
+          <button class="btn small danger hidden" id="btnEliminaSel">Elimina</button>
           <button class="btn small" id="btnScaricaSel" disabled>Scarica</button>
           <button class="btn icon" id="btnAggiorna" title="Aggiorna" aria-label="Aggiorna">↻</button>
         </div>
@@ -562,7 +570,11 @@ function disegnaFile() {
         h('span', { class: 'ficon', 'aria-hidden': 'true', text: v.cartella ? '▸' : v.link ? '↪' : '·' }), h('span', { text: v.nome }))),
       h('td', { class: 'num', text: v.cartella ? '' : fmtDim(v.dimensione) }),
       h('td', { class: 'date', text: v.modificato || '' }),
-      h('td', { class: 'act' }, v.cartella ? '' : h('button', { class: 'btn small', text: 'Scarica', onclick: () => scarica([percorso]) })),
+      h('td', { class: 'act' }, h('div', { class: 'row-act' },
+        v.cartella ? null : h('button', { class: 'btn small', text: 'Scarica', onclick: () => scarica([percorso]) }),
+        h('button', { class: 'btn icon', text: '✎', title: 'Rinomina', 'aria-label': 'Rinomina ' + v.nome, onclick: () => rinomina(v) }),
+        h('button', { class: 'btn icon danger', title: v.cartella ? 'Elimina la cartella (solo se vuota)' : 'Elimina', 'aria-label': 'Elimina ' + v.nome,
+          onclick: () => elimina([{ percorso, nome: v.nome, cartella: v.cartella }]) }, iconaCestino()))),
     );
   }));
   $('#fileVuoto').classList.toggle('hidden', voci.length > 0);
@@ -576,6 +588,8 @@ function aggiornaSel() {
   const n = selezione.size;
   $('#btnScaricaSel').disabled = n === 0;
   $('#btnScaricaSel').textContent = n ? `Scarica ${n} file` : 'Scarica';
+  $('#btnEliminaSel').classList.toggle('hidden', n === 0);
+  $('#btnEliminaSel').textContent = `Elimina ${n} file`;
   const tutti = $('#chkTutti');
   tutti.checked = n > 0 && n === file.length;
   tutti.indeterminate = n > 0 && n < file.length;
@@ -591,6 +605,72 @@ $('#chkTutti').addEventListener('change', e => {
 $('#btnSu').addEventListener('click', () => vai(padre(cartella)));
 $('#btnAggiorna').addEventListener('click', () => vai(cartella));
 $('#btnScaricaSel').addEventListener('click', () => { scarica([...selezione]); selezione.clear(); aggiornaSel(); });
+$('#btnEliminaSel').addEventListener('click', () => elimina([...selezione].map(p => ({ percorso: p, nome: p.split('/').pop(), cartella: false }))));
+
+/* ---------- eliminare e rinominare ---------- */
+const CESTINO = (() => {
+  const t = document.createElement('template');   // disegno fisso, nessun dato dell'utente
+  t.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 9.5h6.6L12 4M6.8 6.8v4.4M9.2 6.8v4.4"/></svg>';
+  return t.content.firstChild;
+})();
+const iconaCestino = () => CESTINO.cloneNode(true);
+
+async function elimina(lista) {
+  if (!lista.length || !attiva) return;
+  const cartelle = lista.filter(v => v.cartella).length;
+  const corpo = h('div', {},
+    h('p', { text: lista.length === 1
+      ? (cartelle ? `Vuoi eliminare la cartella "${lista[0].nome}" dal server? Si può eliminare solo se è vuota.` : `Vuoi eliminare "${lista[0].nome}" dal server?`)
+      : `Vuoi eliminare questi ${lista.length} file dal server?` }),
+    lista.length > 1 ? h('ul', { class: 'dlg-list' }, ...lista.slice(0, 30).map(v => h('li', { text: v.nome })), lista.length > 30 ? h('li', { text: `…e altri ${lista.length - 30}` }) : null) : null,
+    h('p', { class: 'hint', text: 'Non si può annullare: sul server non c\'è un cestino.' }));
+  if (!await dialogo(lista.length === 1 ? 'Eliminare?' : `Eliminare ${lista.length} file?`, corpo,
+    [{ label: 'Annulla', value: false, cancel: true }, { label: 'Elimina', value: true, danger: true }])) return;
+  status('Elimino…');
+  try {
+    const r = await api('/api/elimina', { voci: lista });
+    r.eliminati.forEach(p => selezione.delete(p));
+    if (r.errori.length) await dialogo(r.eliminati.length ? 'Eliminati in parte' : 'Non eliminato',
+      h('div', {}, r.eliminati.length ? h('p', { text: `Eliminati ${r.eliminati.length} di ${lista.length}. Questi no:` }) : null,
+        h('ul', { class: 'dlg-list' }, ...r.errori.map(t => h('li', { text: t })))));
+    else toast(lista.length === 1 ? 'Eliminato ✓ ' + lista[0].nome : `Eliminati ✓ ${r.eliminati.length} file`);
+  } catch (e) { toast(e.message, true); }
+  vai(cartella);
+}
+
+async function rinomina(v) {
+  if (!attiva) return;
+  const inp = h('input', { type: 'text', id: 'nuovoNome', value: v.nome, autocomplete: 'off', spellcheck: 'false' });
+  const err = h('span', { class: 'error-text' });
+  const corpo = h('div', {}, h('div', { class: 'field' }, h('label', { for: 'nuovoNome', text: 'Nuovo nome' }), inp, err));
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#msgActions .primary').click(); } });
+  setTimeout(() => {   // seleziona il nome senza l'estensione
+    inp.focus();
+    const punto = v.cartella ? -1 : v.nome.lastIndexOf('.');
+    inp.setSelectionRange(0, punto > 0 ? punto : v.nome.length);
+  }, 30);
+  const titolo = v.cartella ? 'Rinomina la cartella' : 'Rinomina il file';
+  while (true) {
+    if (!await dialogo(titolo, corpo, [{ label: 'Annulla', value: false, cancel: true }, { label: 'Rinomina', value: true, primary: true }])) return;
+    const nuovo = inp.value.trim();
+    let problema = '';
+    if (!nuovo) problema = 'Scrivi un nome.';
+    else if (nuovo.includes('/')) problema = 'Il nome non può contenere /.';
+    else if (nuovo === '.' || nuovo === '..') problema = 'Questo nome non è permesso.';
+    else if (nuovo !== v.nome && voci.some(x => x.nome === nuovo)) problema = `C'è già "${nuovo}" in questa cartella.`;
+    if (!problema) {
+      if (nuovo === v.nome) return;
+      try {
+        await api('/api/rinomina', { percorso: unisci(cartella, v.nome), nuovo });
+        toast('Rinominato ✓ ' + nuovo);
+        await vai(cartella);
+        return;
+      } catch (e) { problema = e.message; }
+    }
+    err.textContent = problema;
+    setTimeout(() => inp.focus(), 30);
+  }
+}
 document.addEventListener('keydown', e => {
   if ($('#app').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
   if (e.target.matches('input, select, textarea')) return;

@@ -196,6 +196,17 @@ def nome_valido(nome):
     return nome not in ("", ".", "..") and "/" not in nome and not any(ord(c) < 32 or ord(c) == 127 for c in nome)
 
 
+def percorso_remoto(p):
+    """Percorso assoluto sul server, senza caratteri di controllo e senza "..";
+    None se non va bene."""
+    if not isinstance(p, str) or not p.startswith("/") or any(ord(c) < 32 or ord(c) == 127 for c in p):
+        return None
+    parti = [x for x in p.split("/") if x]
+    if any(x in (".", "..") for x in parti):
+        return None
+    return "/" + "/".join(parti)
+
+
 def elenca(f, percorso):
     voci = []
     try:
@@ -320,6 +331,10 @@ SESSIONE = Sessione()
 # ------------------------------------------------------------ trasferimenti
 class Annullato(Exception):
     pass
+
+
+class Rifiutato(Exception):
+    """Operazione rifiutata da Ngftp stesso: il messaggio è già per l'utente."""
 
 
 class Trasferimenti:
@@ -557,7 +572,8 @@ class Gestore(BaseHTTPRequestHandler):
                 return self._errore("non trovato", 404)
             return fn(d)
         except Exception as e:  # noqa: BLE001
-            log.exception("errore POST")
+            if not isinstance(e, Rifiutato):
+                log.exception("errore POST")
             return self._errore(messaggio_errore(e), 500)
 
     def _p_salva_connessione(self, d):
@@ -666,6 +682,55 @@ class Gestore(BaseHTTPRequestHandler):
         lav = TRASF.aggiungi(tipo="su", nome=nome, remoto=remoto, tmp=tmp, totale=n,
                              conn=SESSIONE.conn, pw=SESSIONE.pw)
         return self._json({"ok": True, "lavoro": lav["id"]})
+
+    def _p_elimina(self, d):
+        """Elimina file e cartelle vuote. Le cartelle piene non si toccano: niente
+        cancellazioni a cascata con un clic."""
+        voci = d.get("voci") or []
+        if not SESSIONE.conn:
+            return self._errore("Non sei collegato a nessun server.")
+        if not voci:
+            return self._errore("Nessun file scelto.")
+        fatti, errori = [], []
+
+        def lavora(f):
+            for v in voci:
+                p = percorso_remoto(v.get("percorso"))
+                if not p or v.get("percorso") in fatti:
+                    continue
+                try:
+                    f.rmd(p) if v.get("cartella") else f.delete(p)
+                    fatti.append(v["percorso"])
+                except (ftplib.error_perm, ftplib.error_temp) as e:
+                    if v.get("cartella") and str(e).startswith("550"):
+                        errori.append(f"{posixpath.basename(p)}: la cartella non è vuota o non hai il permesso.")
+                    else:
+                        errori.append(f"{posixpath.basename(p)}: {messaggio_errore(e)}")
+        SESSIONE.esegui(lavora)
+        return self._json({"eliminati": fatti, "errori": errori})
+
+    def _p_rinomina(self, d):
+        if not SESSIONE.conn:
+            return self._errore("Non sei collegato a nessun server.")
+        vecchio = percorso_remoto(d.get("percorso"))
+        nuovo = (d.get("nuovo") or "").strip()
+        if not vecchio or vecchio == "/":
+            return self._errore("Percorso non valido.")
+        if not nome_valido(nuovo):
+            return self._errore("Il nuovo nome non è valido: non può essere vuoto né contenere /.")
+        cartella = posixpath.dirname(vecchio)
+        dest = posixpath.join(cartella, nuovo)
+        if dest == vecchio:
+            return self._json({"percorso": dest})
+
+        def lavora(f):
+            # molti server sovrascrivono senza avvisare: controllo prima io
+            presenti = {v["nome"] for v in elenca(f, cartella)}
+            if nuovo in presenti and nuovo.casefold() != posixpath.basename(vecchio).casefold():
+                raise Rifiutato(f"In questa cartella c'è già un elemento chiamato \"{nuovo}\".")
+            f.rename(vecchio, dest)
+        SESSIONE.esegui(lavora)
+        return self._json({"percorso": dest})
 
     def _p_annulla(self, d):
         TRASF.annulla(d.get("id"))

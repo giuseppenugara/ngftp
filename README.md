@@ -22,6 +22,7 @@ pulita, senza i pannelli e le opzioni di un client completo.
 - **Connessioni salvate** FTP e FTPS (con riuso della sessione TLS sul canale dati)
 - **Caricamento** con pulsante o trascinando i file nella lista, con conferma prima di sovrascrivere
 - **Scaricamento** singolo, con doppio clic o di più file insieme; non sovrascrive mai i file sul Mac
+- **Elimina e rinomina** file e cartelle sul server, con conferma; le cartelle si eliminano solo se vuote e la rinomina non sovrascrive mai
 - **Coda dei trasferimenti** con avanzamento e annullamento
 - **App nativa** con icona nel Dock, menu e scorciatoie (`⌘R` aggiorna, `⌫` / `⌘↑` cartella superiore)
 - Conferma prima di chiudere se c'è un trasferimento in corso
