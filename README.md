@@ -20,7 +20,7 @@ pulita, senza i pannelli e le opzioni di un client completo.
 ## Funzionalità
 
 - **Connessioni salvate** FTP e FTPS (con riuso della sessione TLS sul canale dati)
-- **Caricamento** con pulsante o trascinando i file nella lista, con conferma prima di sovrascrivere
+- **Caricamento** di file e cartelle intere, con pulsante o trascinandoli nella lista, con conferma prima di sovrascrivere
 - **Scaricamento** singolo, con doppio clic o di più file insieme; non sovrascrive mai i file sul Mac
 - **Elimina e rinomina** file e cartelle sul server, con conferma; le cartelle si eliminano solo se vuote e la rinomina non sovrascrive mai
 - **Coda dei trasferimenti** con avanzamento e annullamento
@@ -78,7 +78,8 @@ La guida d'uso completa è in [LEGGIMI.md](LEGGIMI.md).
 ## Limiti
 
 - Niente SFTP (richiederebbe una libreria esterna)
-- Si caricano file singoli, non cartelle intere
+- Caricando una cartella, i file nascosti al suo interno (come `.htaccess`) e i collegamenti vengono saltati: si possono caricare da soli
+- Si scaricano solo file, non cartelle intere
 
 ## Tecnologie
 

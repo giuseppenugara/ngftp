@@ -260,6 +260,23 @@ def elenca_list(f, percorso):
     return voci
 
 
+def esamina_cartelle(f, base, cartelle):
+    """Che cosa c'è già sul server: {cartella relativa: {nome: voce}}, oppure None se la
+    cartella manca. "" è la cartella base. Solleva Rifiutato se un file occupa il posto
+    di una cartella."""
+    trovate = {"": {v["nome"]: v for v in elenca(f, base)}}
+    for rel in cartelle:   # le cartelle madri vengono sempre prima
+        madre = trovate[posixpath.dirname(rel)]
+        voce = (madre or {}).get(posixpath.basename(rel))
+        if voce is None:
+            trovate[rel] = None
+        elif voce["cartella"] or voce["link"]:
+            trovate[rel] = {v["nome"]: v for v in elenca(f, posixpath.join(base, rel))}
+        else:
+            raise Rifiutato(f"Sul server c'è già un file chiamato \"{rel}\": non posso creare la cartella.")
+    return trovate
+
+
 def messaggio_errore(e):
     s = str(e)
     if isinstance(e, ftplib.error_perm) and s.startswith("530"):
@@ -298,7 +315,8 @@ class Sessione:
                 home = f.pwd()
             except ftplib.all_errors:
                 home = "/"
-            return (c.get("cartella") or "").strip() or home
+            # sempre un percorso assoluto, anche se la cartella è scritta senza / iniziale
+            return posixpath.join(home, (c.get("cartella") or "").strip())
 
     def chiudi(self):
         with self.lock:
@@ -362,10 +380,10 @@ class Trasferimenti:
         with self.lock:
             return any(l["stato"] in ("attesa", "in corso") for l in self.lavori)
 
-    def annulla(self, lid):
+    def annulla(self, lid, tutti=False):
         with self.lock:
             for l in self.lavori:
-                if l["id"] == lid:
+                if (tutti and l["stato"] in ("attesa", "in corso")) or l["id"] == lid:
                     l["annulla"] = True
                     if l["stato"] == "attesa":
                         self._fine(l, "annullato")
@@ -401,7 +419,11 @@ class Trasferimenti:
                 log.exception("trasferimento fallito")
                 chiudi_ftp(self.ftp)
                 self.ftp = None
-                self._fine(l, "errore", messaggio_errore(e))
+                if l["tipo"] == "su" and isinstance(e, ftplib.error_perm) and str(e).startswith(("550", "553")):
+                    self._fine(l, "errore", "Il server non permette di scrivere in "
+                                            f"{posixpath.dirname(l['remoto'])} ({str(e)[4:]})")
+                else:
+                    self._fine(l, "errore", messaggio_errore(e))
 
     def _connessione(self, l):
         c = l["conn"]
@@ -664,7 +686,10 @@ class Gestore(BaseHTTPRequestHandler):
         nome = posixpath.basename((q.get("nome") or "").replace("\\", "/"))
         if not nome:
             return self._errore("Nome del file mancante.")
-        remoto = posixpath.join(q.get("cartella") or "/", nome)
+        cartella = percorso_remoto(q.get("cartella") or "/")
+        if not cartella or not nome_valido(nome):
+            return self._errore("Nome del file o della cartella non valido.")
+        remoto = posixpath.join(cartella, nome)
         n = int(self.headers.get("Content-Length") or 0)
         os.makedirs(TMP, exist_ok=True)
         tmp = os.path.join(TMP, uuid.uuid4().hex)
@@ -683,6 +708,47 @@ class Gestore(BaseHTTPRequestHandler):
                              conn=SESSIONE.conn, pw=SESSIONE.pw)
         return self._json({"ok": True, "lavoro": lav["id"]})
 
+    def _cartelle_da_caricare(self, d):
+        """Cartella di arrivo e sottocartelle relative, controllate e con le madri prima."""
+        base = percorso_remoto(d.get("cartella"))
+        cartelle = set()
+        for rel in d.get("cartelle") or []:
+            if not isinstance(rel, str) or not all(nome_valido(x) for x in rel.split("/")):
+                raise Rifiutato(f"Nome di cartella non valido: {rel!r}")
+            parti = rel.split("/")
+            cartelle.update("/".join(parti[:i]) for i in range(1, len(parti) + 1))
+        if not base:
+            raise Rifiutato("Percorso non valido.")
+        return base, sorted(cartelle, key=lambda x: x.split("/"))
+
+    def _p_confronta(self, d):
+        """Prima di caricare una cartella: quali file ci sono già sul server?"""
+        base, cartelle = self._cartelle_da_caricare(d)
+        trovate = SESSIONE.esegui(lambda f: esamina_cartelle(f, base, cartelle))
+        esistenti = []
+        for rel in d.get("file") or []:
+            voce = (trovate.get(posixpath.dirname(rel)) or {}).get(posixpath.basename(rel))
+            if voce and voce["cartella"]:
+                raise Rifiutato(f"Sul server c'è già una cartella chiamata \"{rel}\": non posso caricare il file.")
+            if voce:
+                esistenti.append(rel)
+        return self._json({"esistenti": esistenti})
+
+    def _p_crea_cartelle(self, d):
+        base, cartelle = self._cartelle_da_caricare(d)
+
+        def lavora(f):
+            # ricontrolla ogni volta: così va bene anche se la connessione cade a metà
+            trovate = esamina_cartelle(f, base, cartelle)
+            for rel in cartelle:
+                if trovate[rel] is None:
+                    try:
+                        f.mkd(posixpath.join(base, rel))
+                    except ftplib.error_perm as e:
+                        raise Rifiutato(f"Il server non permette di creare la cartella \"{rel}\" in {base} ({str(e)[4:]}).")
+        SESSIONE.esegui(lavora)
+        return self._json({"ok": True})
+
     def _p_elimina(self, d):
         """Elimina file e cartelle vuote. Le cartelle piene non si toccano: niente
         cancellazioni a cascata con un clic."""
@@ -696,7 +762,10 @@ class Gestore(BaseHTTPRequestHandler):
         def lavora(f):
             for v in voci:
                 p = percorso_remoto(v.get("percorso"))
-                if not p or v.get("percorso") in fatti:
+                if not p or p == "/":
+                    errori.append(f"{v.get('percorso')}: percorso non valido.")
+                    continue
+                if v["percorso"] in fatti:
                     continue
                 try:
                     f.rmd(p) if v.get("cartella") else f.delete(p)
@@ -733,7 +802,7 @@ class Gestore(BaseHTTPRequestHandler):
         return self._json({"percorso": dest})
 
     def _p_annulla(self, d):
-        TRASF.annulla(d.get("id"))
+        TRASF.annulla(d.get("id"), d.get("tutti") is True)
         return self._json({"ok": True})
 
     def _p_pulisci(self, d):

@@ -208,7 +208,7 @@ dialog fieldset { background: transparent; }
     <div class="top-spacer"></div>
     <button class="btn" id="btnTheme" title="Cambia tema">Tema: scuro</button>
     <button class="btn" id="btnDisconnetti">Disconnetti</button>
-    <button class="btn primary" id="btnCarica">Carica file…</button>
+    <button class="btn primary" id="btnCarica" title="Carica file o cartelle">Carica…</button>
     <input type="file" id="fileInput" multiple class="hidden">
   </header>
 
@@ -233,13 +233,13 @@ dialog fieldset { background: transparent; }
         </tr></thead>
         <tbody id="fileBody"></tbody>
       </table>
-      <p class="empty hidden" id="fileVuoto">Cartella vuota. Trascina qui i file per caricarli.</p>
+      <p class="empty hidden" id="fileVuoto">Cartella vuota. Trascina qui file o cartelle per caricarli.</p>
       </div>
       <div class="drop hidden" id="drop">Rilascia per caricare qui</div>
     </main>
 
     <aside class="col" aria-label="Trasferimenti">
-      <div class="col-head"><h2>Trasferimenti</h2><button class="btn small" id="btnPulisci">Svuota</button></div>
+      <div class="col-head"><h2>Trasferimenti</h2><div class="row"><button class="btn small hidden" id="btnAnnullaTutti">Annulla tutti</button><button class="btn small" id="btnPulisci">Svuota</button></div></div>
       <div class="dest">
         Scarico in
         <span class="path" id="destPath"></span>
@@ -249,13 +249,13 @@ dialog fieldset { background: transparent; }
         </div>
       </div>
       <ul class="jobs" id="jobs"></ul>
-      <p class="empty" id="jobsVuoto">Nessun trasferimento. Usa "Scarica" su un file o trascina qui a sinistra i file da caricare.</p>
+      <p class="empty" id="jobsVuoto">Nessun trasferimento. Usa "Scarica" su un file o trascina qui a sinistra i file o le cartelle da caricare.</p>
     </aside>
   </div>
 
   <footer class="status">
     <span id="statusLeft">Pronto.</span>
-    <span>Trascina i file nella lista per caricarli</span>
+    <span>Trascina file o cartelle nella lista per caricarli</span>
   </footer>
 </div>
 
@@ -698,40 +698,133 @@ $('#btnCambiaDest').addEventListener('click', async () => {
 $('#btnApriDest').addEventListener('click', () => api('/api/apri-cartella', {}).catch(e => toast(e.message, true)));
 
 /* ---------- caricare ---------- */
-let invii = 0;   // file in preparazione (browser → app)
-async function carica(files) {
-  files = [...files];
-  if (!files.length || !attiva) return;
-  const dest = cartella;
-  const esistenti = new Set(voci.filter(v => !v.cartella).map(v => v.nome));
-  const doppi = files.filter(f => esistenti.has(f.name));
-  if (doppi.length) {
-    const corpo = h('div', {}, h('p', { text: doppi.length === 1 ? 'Questo file c\'è già sul server e verrà sostituito:' : `Questi ${doppi.length} file ci sono già sul server e verranno sostituiti:` }),
-      h('ul', { class: 'dlg-list' }, ...doppi.slice(0, 30).map(f => h('li', { text: f.name }))));
-    const scelta = await dialogo('Sostituire i file?', corpo, [
-      { label: 'Annulla', value: 'no', cancel: true },
-      ...(doppi.length < files.length ? [{ label: 'Salta questi', value: 'salta' }] : []),
-      { label: 'Sostituisci', value: 'si', primary: true }]);
-    if (scelta === 'no' || scelta === undefined) return;
-    if (scelta === 'salta') files = files.filter(f => !esistenti.has(f.name));
-  }
-  for (const f of files) {
-    invii++; disegnaJobs();
-    status(`Preparo ${f.name}…`);
+let invii = 0;            // file in preparazione (finestra → app)
+let fermaInvio = false;   // "Annulla tutti" ferma anche i file non ancora in coda
+const MAX_CODA = 20;      // file pronti in attesa: una cartella grande non riempie il disco
+
+const padreRel = rel => rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+const contaCartelle = n => n === 1 ? '1 cartella' : `${n} cartelle`;
+
+/* Abbina ogni elemento scelto alla sua cartella, se lo è. I file singoli si usano così come
+   arrivano: passando dalle "entry" WebKit rifiuta quelli nascosti, come .htaccess. */
+const abbina = (files, entrate) => [...files].map((f, i) => ({ f, dir: entrate[i]?.isDirectory ? entrate[i] : null }));
+
+/* Percorre file e cartelle scelti: file = [{rel, f}], cartelle = percorsi relativi */
+async function esplora(scelti) {
+  const file = [], cartelle = [], saltati = [];
+  async function visita(e, rel) {
     try {
-      const r = await fetch(`/api/carica?cartella=${encodeURIComponent(dest)}&nome=${encodeURIComponent(f.name)}`,
-        { method: 'POST', headers: { 'X-Ngftp': GETTONE, 'Content-Type': 'application/octet-stream' }, body: f });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.errore || 'Errore ' + r.status);
-      attesiSu.set(j.lavoro, dest);
-    } catch (e) { toast(f.name + ': ' + e.message, true); }
-    finally { invii--; }
-    sonda(true);
+      if (e.isFile) { file.push({ rel, f: await new Promise((ok, no) => e.file(ok, no)) }); return; }
+      const lettore = e.createReader(), dentro = [];
+      for (;;) {   // readEntries restituisce al massimo 100 voci per volta
+        const gruppo = await new Promise((ok, no) => lettore.readEntries(ok, no));
+        if (!gruppo.length) break;
+        dentro.push(...gruppo);
+      }
+      cartelle.push(rel);
+      for (const x of dentro) await visita(x, rel + '/' + x.name);
+    } catch (err) { saltati.push(rel); }
   }
-  status(`${files.length} file in coda per ${dest}`);
+  for (const { f, dir } of scelti) {
+    if (dir) await visita(dir, dir.name);
+    else file.push({ rel: f.name, f });
+  }
+  return { file, cartelle, saltati };
+}
+
+const elencoNomi = nomi => h('ul', { class: 'dlg-list' }, ...nomi.slice(0, 30).map(n => h('li', { text: n })),
+  nomi.length > 30 ? h('li', { text: `…e altri ${nomi.length - 30}` }) : null);
+
+async function caricaScelti(scelti) {
+  if (!scelti.length || !attiva) return;
+  const dest = cartella, server = attiva;
+  if (scelti.some(x => x.dir)) status('Leggo le cartelle scelte…');
+  const { file, cartelle, saltati } = await esplora(scelti);
+  if (attiva !== server) return;
+  if (saltati.length) {
+    const avanti = await dialogo('Alcuni elementi non si leggono', h('div', {},
+      h('p', { text: 'Non riesco a leggere questi elementi sul Mac. Non verranno caricati:' }), elencoNomi(saltati)),
+      [{ label: 'Annulla', value: false, cancel: true },
+        ...(file.length || cartelle.length ? [{ label: 'Carica gli altri', value: true, primary: true }] : [])]);
+    if (!avanti) { status('Caricamento annullato.'); return; }
+  }
+  await carica(file, cartelle, dest, server);
+}
+
+async function carica(file, cartelle, dest, server) {
+  if (!file.length && !cartelle.length) return;
+  let esistenti;
+  if (cartelle.length) {
+    status('Controllo che cosa c\'è già sul server…');
+    try { esistenti = new Set((await api('/api/confronta', { cartella: dest, cartelle, file: file.map(x => x.rel) })).esistenti); }
+    catch (e) { status('Caricamento non avviato.'); await dialogo('Non posso caricare', e.message); return; }
+  } else {
+    const nomi = new Set(voci.filter(v => !v.cartella).map(v => v.nome));
+    esistenti = new Set(file.map(x => x.rel).filter(n => nomi.has(n)));
+  }
+  if (attiva !== server) return;
+  if (cartelle.length || esistenti.size) {
+    const radici = cartelle.filter(c => !c.includes('/'));
+    const n = esistenti.size, peso = file.reduce((t, x) => t + x.f.size, 0);
+    const corpo = h('div', {},
+      cartelle.length ? h('p', { text: `${contaCartelle(cartelle.length)} e ${file.length} file (${fmtDim(peso)}) in ${dest}` }) : null,
+      n ? h('p', { text: n === 1 ? 'Questo file c\'è già sul server e verrà sostituito:' : `Questi ${n} file ci sono già sul server e verranno sostituiti:` }) : null,
+      n ? elencoNomi([...esistenti]) : null,
+      cartelle.length ? h('p', { class: 'hint', text: 'I file nascosti dentro le cartelle (per esempio .htaccess) e i collegamenti non vengono caricati. Se ti servono, trascina i singoli file.' }) : null);
+    const scelta = await dialogo(n ? 'Sostituire i file?' : radici.length === 1 ? `Caricare la cartella "${radici[0]}"?` : 'Caricare le cartelle?', corpo, [
+      { label: 'Annulla', value: 'no', cancel: true },
+      ...(n && (n < file.length || cartelle.length) ? [{ label: n === 1 ? 'Salta questo' : 'Salta questi', value: 'salta' }] : []),
+      { label: n ? 'Sostituisci' : 'Carica', value: 'si', primary: true }]);
+    if (scelta === 'no' || scelta === undefined || attiva !== server) { status('Caricamento annullato.'); return; }
+    if (scelta === 'salta') file = file.filter(x => !esistenti.has(x.rel));
+  }
+  if (cartelle.length) {
+    status('Creo le cartelle sul server…');
+    try { await api('/api/crea-cartelle', { cartella: dest, cartelle }); }
+    catch (e) { status('Caricamento non avviato.'); await dialogo('Non posso caricare', e.message); if (attiva === server) vai(cartella); return; }
+    if (attiva !== server) return;
+    if (cartella === dest) await vai(dest);
+    if (!file.length) { toast(`Cartelle pronte ✓ ${contaCartelle(cartelle.length)}`); return; }
+  }
+  if (!invii) fermaInvio = false;
+  let rimasti = file.length, inviati = 0;
+  invii += rimasti;
+  disegnaJobs();
+  try {
+    for (const { rel, f } of file) {
+      // se nel frattempo cambi server, il resto non deve finire su quello sbagliato
+      if (fermaInvio || attiva !== server) break;
+      const dove = padreRel(rel) ? unisci(dest, padreRel(rel)) : dest;
+      status(`Preparo ${rel}…`);
+      try {
+        const r = await fetch(`/api/carica?cartella=${encodeURIComponent(dove)}&nome=${encodeURIComponent(f.name)}`,
+          { method: 'POST', headers: { 'X-Ngftp': GETTONE, 'Content-Type': 'application/octet-stream' }, body: f });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.errore || 'Errore ' + r.status);
+        attesiSu.set(j.lavoro, dove);
+        inviati++;
+      } catch (e) { toast(rel + ': ' + e.message, true); }
+      rimasti--; invii--;
+      if (inviati === 1 || inviati % MAX_CODA === 0) await sonda(true);
+      while (!fermaInvio && attiva === server && LAVORI.filter(l => l.stato === 'attesa').length >= MAX_CODA) await new Promise(ok => setTimeout(ok, 400));
+    }
+  } finally { invii -= rimasti; }
+  if (fermaInvio) await api('/api/annulla', { tutti: true }).catch(() => {});
+  if (rimasti && !fermaInvio) toast(`${rimasti} file non caricati: ti sei scollegato dal server.`, true);
+  else status(fermaInvio ? 'Caricamento annullato.' : `${inviati} file in coda per ${dest}`);
+  sonda(true);
 }
 $('#btnCarica').addEventListener('click', () => $('#fileInput').click());
-$('#fileInput').addEventListener('change', e => { carica(e.target.files); e.target.value = ''; });
+$('#fileInput').addEventListener('change', e => {
+  const scelti = abbina(e.target.files, [...(e.target.webkitEntries || [])]);
+  e.target.value = '';
+  caricaScelti(scelti);
+});
+$('#btnAnnullaTutti').addEventListener('click', async () => {
+  fermaInvio = true;
+  await api('/api/annulla', { tutti: true }).catch(e => toast(e.message, true));
+  sonda(true);
+});
 
 // trascina e rilascia
 let dragN = 0;
@@ -743,25 +836,26 @@ document.addEventListener('drop', e => {
   if (!haFile(e)) return;
   e.preventDefault(); dragN = 0; $('#drop').classList.add('hidden');
   if (!attiva) return;
-  const items = [...e.dataTransfer.items];
-  const cartelle = items.filter(it => it.webkitGetAsEntry && it.webkitGetAsEntry()?.isDirectory).length;
-  const files = [...e.dataTransfer.files].filter((f, i) => !(items[i]?.webkitGetAsEntry && items[i].webkitGetAsEntry()?.isDirectory));
-  if (cartelle) toast(cartelle === 1 ? 'Le cartelle non si caricano: trascina i file che contiene.' : `${cartelle} cartelle saltate: trascina i file che contengono.`, true);
-  carica(files);
+  // tutto va letto subito: finito l'evento il browser non dà più né i file né le cartelle
+  const entrate = [...e.dataTransfer.items].filter(it => it.kind === 'file').map(it => it.webkitGetAsEntry?.());
+  caricaScelti(abbina(e.dataTransfer.files, entrate));
 });
 
 /* ---------- trasferimenti ---------- */
 let LAVORI = [];
+const MAX_RIGHE = 100;       // con cartelle grandi l'elenco resta leggero
+let daAggiornare = false;    // la lista si rilegge una volta sola, a fine coda
 const attesiSu = new Map();  // lavoro di caricamento → cartella remota da aggiornare
 function disegnaJobs() {
   const ul = $('#jobs');
   const lista = [...LAVORI].reverse();
   $('#jobsVuoto').classList.toggle('hidden', lista.length > 0 || invii > 0);
+  $('#btnAnnullaTutti').classList.toggle('hidden', invii + lista.filter(l => l.stato === 'attesa' || l.stato === 'in corso').length < 2);
   const righe = [];
   if (invii > 0) righe.push(h('li', { class: 'job' },
     h('div', { class: 'job-top' }, h('span', { class: 'job-dir', text: '↑' }), h('span', { class: 'job-name', text: invii === 1 ? 'Preparo 1 file…' : `Preparo ${invii} file…` })),
     h('div', { class: 'bar indet' }, h('i'))));
-  for (const l of lista) {
+  for (const l of lista.slice(0, MAX_RIGHE)) {
     const pct = l.totale ? Math.min(100, Math.round(l.fatto / l.totale * 100)) : (l.stato === 'fatto' ? 100 : 0);
     const testoStato = { attesa: 'in coda', 'in corso': pct + '%', fatto: l.tipo === 'su' ? 'caricato ✓' : 'scaricato ✓', errore: 'errore', annullato: 'annullato' }[l.stato];
     const indet = l.stato === 'in corso' && !l.totale;
@@ -781,6 +875,7 @@ function disegnaJobs() {
         h('span', { text: l.totale ? (l.stato === 'in corso' ? fmtDim(l.fatto) + ' di ' : '') + fmtDim(l.totale) : (l.fatto ? fmtDim(l.fatto) : '') })),
       l.errore ? h('div', { class: 'job-err', text: l.errore }) : null));
   }
+  if (lista.length > MAX_RIGHE) righe.push(h('li', { class: 'job hint', text: `…e altri ${lista.length - MAX_RIGHE} trasferimenti` }));
   ul.replaceChildren(...righe);
 }
 $('#btnPulisci').addEventListener('click', async () => { await api('/api/pulisci', {}).catch(() => {}); sonda(true); });
@@ -794,10 +889,9 @@ async function sonda(subito) {
     const r = await api('/api/ping');
     LAVORI = r.trasferimenti || [];
     attivi = LAVORI.some(l => l.stato === 'attesa' || l.stato === 'in corso');
-    let aggiorna = false;
     for (const l of LAVORI) {
       if (statoPrima[l.id] !== l.stato) {
-        if (l.stato === 'fatto' && l.tipo === 'su' && attesiSu.get(l.id) === cartella && attiva) aggiorna = true;
+        if (l.stato === 'fatto' && l.tipo === 'su' && attesiSu.get(l.id) === cartella && attiva) daAggiornare = true;
         if (l.stato === 'errore' && statoPrima[l.id]) toast(l.nome + ': ' + l.errore, true);
         statoPrima[l.id] = l.stato;
       }
@@ -810,7 +904,7 @@ async function sonda(subito) {
         toast([su && `Caricati ✓ ${su} file`, giu && `Scaricati ✓ ${giu} file`].filter(Boolean).join(' · '));
       }
     }
-    if (aggiorna) vai(cartella);
+    if (daAggiornare && attiva && !attivi && !invii) { daAggiornare = false; vai(cartella); }
     disegnaJobs();
   } catch (e) { /* il server potrebbe essersi chiuso: riprova */ }
   timerSonda = setTimeout(sonda, attivi || invii ? 700 : 8000);

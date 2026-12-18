@@ -244,6 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     // MARK: finestra
     func costruisciFinestra() {
         let conf = WKWebViewConfiguration()
+        // senza questo macOS sospende la pagina a finestra nascosta o ridotta a icona, e il
+        // caricamento di una cartella si fermerebbe a metà
+        if #available(macOS 14.0, *) { conf.preferences.inactiveSchedulingPolicy = .none }
         conf.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: .zero, configuration: conf)
         webView.uiDelegate = self
@@ -278,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let pannello = NSOpenPanel()
         pannello.allowsMultipleSelection = parameters.allowsMultipleSelection
-        pannello.canChooseDirectories = false
+        pannello.canChooseDirectories = true    // la pagina percorre da sola le cartelle scelte
         pannello.canChooseFiles = true
         pannello.prompt = "Carica"
         pannello.beginSheetModal(for: window) { r in completionHandler(r == .OK ? pannello.urls : nil) }

@@ -10,7 +10,8 @@ Puoi trascinare Ngftp.app in Applicazioni e tenerla nel Dock (tasto destro sull'
 ## Uso
 - **+ Nuova connessione**: inserisci indirizzo, porta, utente e password. Usa FTPS; scegli FTP solo se il server non lo accetta (l'app ti avvisa).
 - Clicca una connessione per collegarti. La matita ✎ serve per modificarla o eliminarla.
-- **Caricare**: usa "Carica file…" oppure trascina i file nella lista. Vanno nella cartella che stai guardando.
+- **Caricare**: usa "Carica…" oppure trascina file e cartelle nella lista. Vanno nella cartella che stai guardando.
+  Le cartelle si caricano intere, con tutte le sottocartelle. "Annulla tutti" ferma la coda.
   Se un file esiste già sul server, l'app chiede prima di sostituirlo.
 - **Scaricare**: usa "Scarica" sulla riga, oppure doppio clic sul file, oppure spunta più file e premi "Scarica N file".
   I file vanno nella cartella indicata a destra (all'inizio Download). Con "Cambia…" scegli un'altra cartella.
@@ -36,7 +37,9 @@ Dopo una modifica lancia `./crea-app.sh` per ricostruire Ngftp.app.
 
 ## Limiti
 - Niente SFTP (quello via SSH). Servirebbe una libreria esterna.
-- Si caricano solo file, non cartelle intere.
+- Caricando una cartella, i file nascosti al suo interno (come `.htaccess`) e i collegamenti vengono saltati.
+  Se servono, trascina i singoli file.
+- Si scaricano solo file, non cartelle intere.
 
 ## Problemi comuni
 - **"Il certificato del server non è valido"** (FTPS): capita con alcuni hosting.
